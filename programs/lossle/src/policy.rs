@@ -5,7 +5,7 @@ pub const POLICY_TAG: [u8; 8] = *b"LOSSLE01";
 pub const POLICY_SEED: &[u8] = b"lossle-policy-v1";
 pub const MAINTENANCE_BPS: u16 = 10_000;
 pub const MATCH_LIMIT: u64 = 16;
-pub const POLICY_SIZE: usize = 322;
+pub const POLICY_SIZE: usize = 330;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -73,6 +73,7 @@ pub struct Witness {
     pub other_generation: u8,
     pub selected_lots: u64,
     pub other_lots: u64,
+    pub sol_trade_sequence: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -247,7 +248,15 @@ impl Policy {
         if exposure.owner != self.owner || exposure.delegate != delegate {
             return Err(Rejection::Delegate);
         }
-        if exposure.witness != self.witness {
+        let native_trades = exposure
+            .witness
+            .sol_trade_sequence
+            .checked_sub(self.witness.sol_trade_sequence);
+        let pinned = Witness {
+            sol_trade_sequence: self.witness.sol_trade_sequence,
+            ..exposure.witness
+        };
+        if pinned != self.witness || native_trades.is_none_or(|count| count > 1) {
             return Err(Rejection::PositionChanged);
         }
         Ok(())

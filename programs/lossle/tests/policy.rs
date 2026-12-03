@@ -26,6 +26,7 @@ fn witness(lots: u64, sequence: u64) -> Witness {
         other_generation: 1,
         selected_lots: lots,
         other_lots: 200,
+        sol_trade_sequence: 3,
     }
 }
 

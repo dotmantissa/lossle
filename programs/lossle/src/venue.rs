@@ -3,7 +3,7 @@ use phoenix_rise_accounts::{
     global_config::GlobalConfig,
     global_trader_index::GlobalTraderIndex,
     orderbook::Orderbook,
-    pda::derive_spline_collection_address,
+    pda::{derive_spline_collection_address, derive_stop_loss_address},
     perp_asset_map::PerpAssetMap,
     trader::{Trader, TraderHeader},
 };
@@ -62,6 +62,8 @@ impl<'a> Venue<'a> {
             assets,
             book,
             splines,
+            sol_stop,
+            btc_stop,
             arenas @ ..,
         ] = accounts
         else {
@@ -110,6 +112,16 @@ impl<'a> Venue<'a> {
                 != splines.key()
         {
             return Err(Rejection::Unsupported.into());
+        }
+        for (stop, asset) in [(sol_stop, sol), (btc_stop, btc)] {
+            let address = derive_stop_loss_address(
+                &PROD_PHOENIX_PROGRAM_ID,
+                &Pubkey::new_from_array(*trader.key()),
+                u64::from(asset.asset_id()),
+            );
+            if address.as_array() != stop.key() || stop.data_len() != 0 {
+                return Err(Rejection::Unsupported.into());
+            }
         }
         let book_data = book.try_borrow_data()?;
         let orderbook = Orderbook::try_from_account_bytes(&book_data).map_err(venue_error)?;
@@ -164,8 +176,11 @@ impl<'a> Venue<'a> {
         {
             return Err(Rejection::Unsupported.into());
         }
+        let book_data = self.book.try_borrow_data()?;
+        let book = Orderbook::try_from_account_bytes(&book_data).map_err(venue_error)?;
         let mut witness = Witness {
             trader_sequence: header.sequence_number().sequence_number,
+            sol_trade_sequence: book.header().trade_sequence_number().sequence_number,
             ..Witness::default()
         };
         let mut add = |asset, lots: i64, generation| -> ProgramResult {

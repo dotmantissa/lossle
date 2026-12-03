@@ -11,7 +11,7 @@ test('codec matches Borsh layout and rejects incomplete data', () => {
   const record = Buffer.alloc(POLICY_SIZE);
   record.write('LOSSLE01');
   CONFIG.toBuffer().copy(record, 48);
-  encode(0, 0n, limits).subarray(9).copy(record, 170);
+  encode(0, 0n, limits).subarray(9).copy(record, 178);
   const policy = decodePolicy(record);
   assert.ok(policy.trader.equals(CONFIG));
   assert.deepEqual(policy.limit, limits);

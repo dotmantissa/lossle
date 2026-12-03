@@ -4,7 +4,7 @@ use lossle::{
     ID,
     policy::{Instruction as Mandate, Limits, POLICY_SEED, Policy, Rejection, Status},
 };
-use phoenix_rise_accounts::{orderbook::Orderbook, trader::Trader};
+use phoenix_rise_accounts::{orderbook::Orderbook, pda::derive_stop_loss_address, trader::Trader};
 use phoenix_rise_ix::{
     constants::{
         PROD_PHOENIX_GLOBAL_CONFIGURATION, PROD_PHOENIX_LOG_AUTHORITY, PROD_PHOENIX_PROGRAM_ID,
@@ -74,7 +74,7 @@ fn setup() -> SdkLocalnetContext {
                             &instruction.data[8..],
                             &10_000_000_000_000_u64.to_le_bytes()
                         );
-                    instruction.data[8..].copy_from_slice(&1_200_000_000_u64.to_le_bytes());
+                        instruction.data[8..].copy_from_slice(&1_200_000_000_u64.to_le_bytes());
                     }
                     instruction
                 })
@@ -156,6 +156,16 @@ fn mandate(
             AccountMeta::new(book(context), false),
             AccountMeta::new(key(&context.market("SOL").spline), false),
         ]);
+        for asset_id in [2, 0] {
+            accounts.push(AccountMeta::new_readonly(
+                derive_stop_loss_address(
+                    &PROD_PHOENIX_PROGRAM_ID,
+                    &key(&actor.trader_account),
+                    asset_id,
+                ),
+                false,
+            ));
+        }
         accounts.extend(
             parse_pubkeys(&addresses.global_trader_index)
                 .into_iter()
@@ -365,11 +375,11 @@ fn native_tie_depth_drift_rollback_and_revoke() {
             && equity > maintenance
             && equity * 10_000 < maintenance * 11_500
         {
-            at_trigger = Some(current);
+            at_trigger = Some((btc_usd, current));
             break;
         }
     }
-    let pre = at_trigger
+    let (btc_trigger, pre) = at_trigger
         .unwrap_or_else(|| panic!("calibrate fixture into the deep band; healthy={healthy:?}"));
     let shared = context.svm.clone();
     let shake = native_order(
@@ -425,8 +435,10 @@ fn native_tie_depth_drift_rollback_and_revoke() {
     let gain = u64::try_from(clean_gain.min((clean_gain + drift_gain.max(0)) / 2).max(1)).unwrap();
     assert!(i128::from(gain) > i128::from(drift_gain));
 
-    context.svm = shared;
+    context.svm = shared.clone();
     arm(&mut context, &actor, floor, gain);
+    context.move_market_price_usd("BTC", f64::from(btc_trigger + 1));
+    context.move_market_price_usd("BTC", f64::from(btc_trigger));
     let armed = context.svm.clone();
     let keeper_seed = "lossle-keeper-one";
     let payer = context.signer_pubkey(keeper_seed);
@@ -528,7 +540,7 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         TransactionError::InstructionError(1, InstructionError::Custom(Rejection::Revision as u32))
     );
 
-    context.svm = armed;
+    context.svm = armed.clone();
     rotate_to(&mut context, &actor, key(&actor.pubkey));
     let before = snapshot(&context, &actor, &maker);
     let execute = mandate(
@@ -548,6 +560,101 @@ fn native_tie_depth_drift_rollback_and_revoke() {
     );
     assert_eq!(before, snapshot(&context, &actor, &maker));
 
+    context.svm = armed;
+    let previously_armed = policy(&context, &actor);
+    rotate_to(&mut context, &actor, key(&actor.pubkey));
+    context.move_market_price_usd("BTC", 100_000.0);
+    let close = native_order(
+        &context,
+        &actor,
+        "SOL",
+        Side::Ask,
+        SOL_OPEN,
+        SOL_OPEN,
+        None,
+        OrderFlags::ReduceOnly,
+    );
+    context.send_instructions(budget(close), &actor.seed, "owner fully closes SOL");
+    let levels = context
+        .fixture
+        .setup_transactions
+        .iter()
+        .flat_map(|transaction| &transaction.instructions)
+        .find(|instruction| instruction.name == "placeSOLMakerLevels")
+        .unwrap();
+    let reset = decode_fixture_instruction(levels).unwrap();
+    context.send_instructions(
+        budget(reset),
+        &maker.seed,
+        "replenish native SOL maker levels",
+    );
+    let reopen = native_order(
+        &context,
+        &actor,
+        "SOL",
+        Side::Bid,
+        SOL_OPEN,
+        SOL_OPEN,
+        None,
+        OrderFlags::None,
+    );
+    context.send_instructions(
+        budget(reopen),
+        &actor.seed,
+        "owner reopens identical SOL size",
+    );
+    assert!(
+        book_trades(&context).0 - previously_armed.witness.sol_trade_sequence >= 2,
+        "a native close and reopen must consume at least two SOL trade events"
+    );
+    rotate_to(&mut context, &actor, policy_key(&actor));
+    context.move_market_price_usd("BTC", f64::from(btc_trigger));
+    let paired = snapshot(&context, &actor, &maker);
+    let stale = mandate(
+        &context,
+        &actor,
+        payer,
+        Mandate::Execute {
+            expected_revision: 1,
+        },
+    );
+    let failure = context
+        .try_send_instructions_with_metadata(budget(stale), keeper_seed)
+        .unwrap_err();
+    assert_eq!(
+        failure.err,
+        TransactionError::InstructionError(
+            1,
+            InstructionError::Custom(Rejection::PositionChanged as u32)
+        ),
+        "{}",
+        failure.meta.logs.join("\n")
+    );
+    assert_eq!(paired, snapshot(&context, &actor, &maker));
+
+    context.svm = shared;
+    arm(&mut context, &actor, floor, 1);
+    context.move_market_price_usd("BTC", f64::from(btc_trigger + 1_500));
+    let shallow = mandate(
+        &context,
+        &actor,
+        payer,
+        Mandate::Execute {
+            expected_revision: 1,
+        },
+    );
+    context.send_instructions(
+        budget(shallow),
+        keeper_seed,
+        "shallow fill uses exactly minimum lots",
+    );
+    let reserved = policy(&context, &actor);
+    assert_eq!(
+        (reserved.status, reserved.used_lots),
+        (Status::Reserved, MIN_FILL)
+    );
+    assert_eq!(reserved.limits.total_lots - reserved.used_lots, MIN_FILL);
+
     let receipt = json!({
         "kind": "lossle-native-litesvm-v1", "environment": "local LiteSVM; no public transaction", "release": env!("CARGO_PKG_VERSION"),
         "policy": policy_key(&actor).to_string(), "revision": 1, "quoteDecimals": 6, "solLotDecimals": 2, "wireBytes": size,
@@ -555,7 +662,8 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         "mandate": { "floorTicks": floor, "minLots": MIN_FILL, "maxLots": TRIM_CAP + 1000, "minGain": gain },
         "tie": { "lots": confirmed.last_fill.filled_lots, "cushionGain": clean_gain, "slot": confirmed.last_fill.slot, "equityAfter": clean_margin.effective_collateral_quote_lots, "maintenanceAfter": clean_margin.maintenance_margin_quote_lots, "nativeTakerFeeQuoteLots": clean_fees - before_book.1, "policyLoss": confirmed.used_loss, "botCompute": clean_bot.compute_units_consumed, "lossleCompute": clean.compute_units_consumed, "keeperFeeLamports": clean_fee },
         "depthDrift": { "baselineCushionGain": drift_gain, "baselineEquityAfter": drift_margin.effective_collateral_quote_lots, "baselineMaintenanceAfter": drift_margin.maintenance_margin_quote_lots, "matchSequenceIncrease": drift_sequence - drift_book.0, "baselineTakerFeeQuoteLots": drift_fees - drift_book.1, "botCompute": drift_bot.compute_units_consumed, "lossleCompute": rollback.meta.compute_units_consumed, "keeperFeeLamports": failed_fee, "reason": "Cushion", "matchedCpiReturned": true, "confirmedFill": false, "beforeHashes": rollback_hashes, "rollbackHashesUnchanged": true },
-        "authority": { "secondKeeperSucceeded": true, "ownerRevoked": true, "nativeRotationStopsExecution": true }
+        "authority": { "secondKeeperSucceeded": true, "ownerRevoked": true, "nativeRotationStopsExecution": true, "sameSizeReopenRejected": true, "markOnlyChangesKeepMandateValid": true },
+        "reserve": { "shallowMinimumLots": reserved.used_lots, "lotsReservedForDeep": reserved.limits.total_lots - reserved.used_lots, "lossReservedForDeep": reserved.limits.total_loss - reserved.used_loss }
     });
     if let Some(path) = env::var_os("LOSSLE_EVIDENCE") {
         std::fs::write(

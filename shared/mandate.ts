@@ -10,7 +10,7 @@ export const LOG = new PublicKey('GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS')
 export const CONFIG = new PublicKey('2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ');
 export const HAWKEYE = new PublicKey('RiSeVw3ZjNfsaXPRb4mgaqYaEEt41pNNJoDvVh7pgQj');
 export const LIMIT_FIELDS = ['shallowLots', 'totalLots', 'shallowLoss', 'totalLoss', 'floorTicks', 'minLots', 'minGain'] as const;
-export const POLICY_SIZE = 322;
+export const POLICY_SIZE = 330;
 export const U64_MAX = (1n << 64n) - 1n;
 
 export type Limits = { expirySlot: bigint; deepBps: number; triggerBps: number } & Record<typeof LIMIT_FIELDS[number], bigint>;
@@ -79,18 +79,18 @@ export function decodePolicy(data: Uint8Array) {
   const key = (start: number) => new PublicKey(bytes.subarray(start, start + 32));
   const u64 = (start: number) => bytes.readBigUInt64LE(start);
   const limit = {
-    expirySlot: u64(170), deepBps: bytes.readUInt16LE(178), triggerBps: bytes.readUInt16LE(180),
-    ...Object.fromEntries(LIMIT_FIELDS.map((name, index) => [name, u64(182 + index * 8)])),
+    expirySlot: u64(178), deepBps: bytes.readUInt16LE(186), triggerBps: bytes.readUInt16LE(188),
+    ...Object.fromEntries(LIMIT_FIELDS.map((name, index) => [name, u64(190 + index * 8)])),
   } as Limits;
-  const status = (['Armed', 'Reserved', 'Consumed', 'Revoked'] as const)[bytes[238]];
-  const stage = (['Shallow', 'Deep'] as const)[bytes[263]];
-  if (!status || !stage || bytes[280] > 1 || bytes[297] > 1) throw new Error('Unknown policy state');
+  const status = (['Armed', 'Reserved', 'Consumed', 'Revoked'] as const)[bytes[246]];
+  const stage = (['Shallow', 'Deep'] as const)[bytes[271]];
+  if (!status || !stage || bytes[288] > 1 || bytes[305] > 1) throw new Error('Unknown policy state');
   const margin = (start: number): Margin => ({ equity: bytes.readBigInt64LE(start), maintenance: u64(start + 8), liquidatable: Boolean(bytes[start + 16]) });
   return {
     revision: u64(8), owner: key(16), trader: key(48), market: key(80), previousDelegate: key(112),
-    witness: { traderSequence: u64(144), solGeneration: bytes[152], btcGeneration: bytes[153], solLots: u64(154), btcLots: u64(162) },
-    limit, status, usedLots: u64(239), usedLoss: u64(247),
-    lastFill: { slot: u64(255), stage, before: margin(264), after: margin(281), lots: u64(298), loss: u64(306), gain: u64(314) },
+    witness: { traderSequence: u64(144), solGeneration: bytes[152], btcGeneration: bytes[153], solLots: u64(154), btcLots: u64(162), solTradeSequence: u64(170) },
+    limit, status, usedLots: u64(247), usedLoss: u64(255),
+    lastFill: { slot: u64(263), stage, before: margin(272), after: margin(289), lots: u64(306), loss: u64(314), gain: u64(322) },
   };
 }
 
@@ -116,7 +116,12 @@ export function mandateInstruction(actor: PublicKey, venue: Venue, tag: 0 | 1 | 
     if (!(detail instanceof PublicKey)) throw new Error('Missing previous position delegate');
     keys.push(meta(detail));
   } else {
-    keys.push(meta(HAWKEYE), ...[venue.assets, venue.book, venue.spline, venue.index, venue.active].map((key) => meta(key, tag === 1)));
+    const stop = (assetId: bigint) => {
+      const asset = Buffer.alloc(8);
+      asset.writeBigUInt64LE(assetId);
+      return PublicKey.findProgramAddressSync([Buffer.from('stoploss'), venue.trader.toBytes(), asset], PHOENIX)[0];
+    };
+    keys.push(meta(HAWKEYE), ...[venue.assets, venue.book, venue.spline].map((key) => meta(key, tag === 1)), meta(stop(2n)), meta(stop(0n)), meta(venue.index, tag === 1), meta(venue.active, tag === 1));
   }
   return new TransactionInstruction({ programId: LOSSLE, keys, data: encode(tag, revision, tag === 0 ? detail as Limits : undefined) });
 }

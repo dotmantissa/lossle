@@ -57,7 +57,7 @@ function render() {
     ['Best bid · ticks', bid], ['Native position delegate', observed.delegate.toBase58()],
     ['Used / remaining', policy ? `${policy.usedLots} / ${policy.limit.totalLots - policy.usedLots} base lots` : null],
     ['Collateral debit', policy ? `${policy.usedLoss} / ${policy.limit.totalLoss} quote lots used` : null],
-    ['Position witness', policy ? `SOL ${policy.witness.solGeneration} · BTC ${policy.witness.btcGeneration} · sequence ${policy.witness.traderSequence}` : null],
+    ['Position witness', policy ? `SOL ${policy.witness.solGeneration} · BTC ${policy.witness.btcGeneration} · last SOL trade ${policy.witness.solTradeSequence}` : null],
   ]);
   const receipt = element('receipt');
   receipt.textContent = policy?.lastFill.lots ? `${policy.lastFill.stage} fill confirmed at slot ${policy.lastFill.slot}: ${policy.lastFill.lots} lots; +${policy.lastFill.gain} quote lots of cushion.` : '';
@@ -119,6 +119,7 @@ limitsForm.addEventListener('submit', (event) => {
       ['Shallow band', `${pct(limits.deepBps)} to <${pct(limits.triggerBps)}`], ['Deep band', `>100% to <${pct(limits.deepBps)}`],
       ['Shallow caps', `${limits.shallowLots} base lots / ${limits.shallowLoss} quote lots`], ['Combined caps', `${limits.totalLots} base lots / ${limits.totalLoss} quote lots`],
       ['SOL sell IOC', `Floor ${limits.floorTicks} ticks · minimum ${limits.minLots} lots · reduce-only`],
+      ['Position validity', 'No more than one intervening Phoenix SOL match, including matches by other traders'],
       ['Post-fill gain', `At least ${limits.minGain} quote lots; ratio must improve; above maintenance`],
     ]);
     reviewPanel.hidden = false;

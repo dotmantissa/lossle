@@ -1,7 +1,9 @@
 {
   "authority": {
+    "markOnlyChangesKeepMandateValid": true,
     "nativeRotationStopsExecution": true,
     "ownerRevoked": true,
+    "sameSizeReopenRejected": true,
     "secondKeeperSucceeded": true
   },
   "depthDrift": {
@@ -14,13 +16,13 @@
       "book": "8ed4923b829a7fa496156d7b84c4a53e6c3d79cc62b7e907cc9709dc1d8d7873",
       "index": "d78605c886292f4520f2893fe752dc245af9bab3fd7b04acab81fd72e7d602d6",
       "maker": "9d1950ef01aeef4f80787173e0d43c00a083788f2d59f97928ca1bc9dc667b03",
-      "policy": "b49300ee25aa98bd781b143254d4494bfdf7f8ccd36456542e8ea8d42e4783c9",
+      "policy": "51c4ccb39cc102a19ef61d121b262762bfd840875ecbe86a8b4471310891257b",
       "trader": "38561e1b54538da306a11089b826e23515422255a8c90b3adddb886fe26b6ec4"
     },
     "botCompute": 45226,
     "confirmedFill": false,
     "keeperFeeLamports": 5000,
-    "lossleCompute": 117230,
+    "lossleCompute": 122269,
     "matchSequenceIncrease": 1,
     "matchedCpiReturned": true,
     "reason": "Cushion",
@@ -37,6 +39,11 @@
   "policy": "HuDhPE9fViQDiV3apATxAFyWsK6Rx587oWoRDkpskDap",
   "quoteDecimals": 6,
   "release": "0.1.0",
+  "reserve": {
+    "lossReservedForDeep": 18430250,
+    "lotsReservedForDeep": 3000,
+    "shallowMinimumLots": 3000
+  },
   "revision": 1,
   "solLotDecimals": 2,
   "tie": {
@@ -44,7 +51,7 @@
     "cushionGain": 147407000,
     "equityAfter": 303862750,
     "keeperFeeLamports": 5000,
-    "lossleCompute": 118322,
+    "lossleCompute": 123395,
     "lots": 4000,
     "maintenanceAfter": 118825000,
     "nativeTakerFeeQuoteLots": 2093000,
@@ -55,5 +62,5 @@
     "equity": 305955750,
     "maintenance": 268325000
   },
-  "wireBytes": 582
+  "wireBytes": 648
 }
