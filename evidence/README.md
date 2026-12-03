@@ -36,4 +36,5 @@ LiteSVM receipts are not public-cluster receipts. Failed logs are not confirmed 
 | Delegation and position | Separate payer, owner revoke, native rotation, actual same-size SOL close/reopen rejection, and mark-only updates. |
 | Tranches and bounds | Native shallow exact-minimum fill preserves the remaining tranche. Rust tests verify the cumulative caps, terminal deep state, expiry and exact health bands. |
 | Wire, compute and fees | The tested execute shape uses 648 bytes and 123,395 compute units; the landed local rollback still costs the keeper 5,000 lamports. |
+| Local RPC workbench | `workbench.webm`: inspected the exported snapshot, signed arm with the fixture owner, simulated and submitted from a separate keeper, confirmed the 40 SOL fill, then confirmed revoke. The rollback display uses the separate LiteSVM receipt. Browser automation is not trader feedback. |
 | Not demonstrated | Production liveness and account scale, exhaustive venue mutation paths, independent trader trials, or a public deployment. |

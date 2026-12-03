@@ -69,7 +69,7 @@ async function run() {
               remaining -= fee;
               const signature = base58(plan.transaction.signatures[0]);
               pending = { signature, lastValidBlockHeight: plan.block.lastValidBlockHeight, key };
-              const returned = await connection.sendRawTransaction(plan.transaction.serialize(), { maxRetries: 0, minContextSlot: plan.simulation.context.slot });
+              const returned = await connection.sendRawTransaction(plan.transaction.serialize(), { maxRetries: 3, preflightCommitment: 'confirmed', minContextSlot: plan.simulation.context.slot });
               if (returned !== signature) throw new Error('RPC returned a different transaction signature');
               output('Submitted; not confirmed', { stage, signature, fee });
             }

@@ -146,7 +146,7 @@ async function ownerWrite(tag: 0 | 2) {
   const plan = await buildTransaction(connection, current.owner, action, before.slot);
   if (plan.simulation.value.err) throw new Error(`Not submitted: ${errorLabel(plan.simulation.value.err)}`);
   const signed = await wallet.signTransaction(plan.transaction);
-  const signature = await connection.sendRawTransaction(signed.serialize(), { maxRetries: 0, minContextSlot: plan.simulation.context.slot });
+  const signature = await connection.sendRawTransaction(signed.serialize(), { maxRetries: 3, preflightCommitment: 'confirmed', minContextSlot: plan.simulation.context.slot });
   notice.textContent = `Submitted, not yet confirmed: ${signature}`;
   const confirmed = await connection.confirmTransaction({ signature, ...plan.block }, 'confirmed');
   if (confirmed.value.err) throw new Error(`Rejected on chain: ${errorLabel(confirmed.value.err)}`);

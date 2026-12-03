@@ -2,7 +2,7 @@
 
 Lossle lets a Phoenix cross-margin trader authorize a bounded SOL trim without handing a keeper a trading key. It sends a price-limited, reduce-only IOC and commits only if the actual fill improves both the maintenance ratio and the dollar cushion within the signed limits. It is not insurance, financial advice, or a guarantee of execution or liquidation avoidance.
 
-**Status: real-program local prototype.** In the pinned LiteSVM replay, both Lossle and a native IOC baseline fill **40 SOL** on the same clean book. The cushion rises **$147.407**. After the same maker-depth change, the baseline fills **30 SOL** and adds **$110.55525**, below the signed **$128.981125** minimum. Lossle reaches matching and rolls the IOC back; hashes for the rule, trader, maker, book, index and active buffer are unchanged. A separate keeper succeeds, native delegate rotation stops execution, and the owner can revoke. See [`evidence/native.json`](evidence/native.json).
+**Status: real-program local prototype.** In the pinned LiteSVM replay, both Lossle and a native IOC baseline fill **40 SOL** on the same clean book. The cushion rises **$147.407**. After the same maker-depth change, the baseline fills **30 SOL** and adds **$110.55525**, below the signed **$128.981125** minimum. Lossle reaches matching and rolls the IOC back; hashes for the rule, trader, maker, book, index and active buffer are unchanged. A separate keeper succeeds, native delegate rotation stops execution, and the owner can revoke. See the [native receipt](evidence/native.json) and [recorded local walkthrough](evidence/workbench.webm).
 
 ## Reproduce
 
@@ -17,6 +17,8 @@ bash scripts/local-workbench.sh prepare
 ```
 
 `prepare` builds the program, obtains the public Phoenix and Hawkeye ELFs with read-only RPC requests, runs the real LiteSVM experiment, and prints the local snapshot directory. Run `bash scripts/local-workbench.sh serve <fixture-dir>` in one terminal, then `npm run dev` in another. The workbench reads the seeded local account at `http://127.0.0.1:8899`; the evidence viewer also works without a validator. Do not reuse, fund, or import the deterministic fixture keys into a wallet that holds public-cluster funds. For interactive signing use a disposable wallet profile with only the generated `owner-keypair.json`; the fixture directory is Git-ignored.
+
+The recorded walkthrough is an automated browser run with the local fixture key, not a wallet-extension or trader trial. To reproduce it, install Playwright and Chromium, start a fresh validator and `npm run dev -- --port 5179`, then run `LOSSLE_CAPTURE=walkthrough.webm node scripts/smoke-browser.mjs <fixture-dir>`. The smoke run only signs Lossle arm/revoke with the deterministic local owner, and runs the CLI using the separate payer. On hosts that default to a cross-compiler, run `CC=gcc CXX=g++ bash scripts/local-workbench.sh prepare`.
 
 The exact native replay terms are 3,000 minimum/shallow lots, 6,000 total lots, 10,000,000 shallow / 20,000,000 total loss quote lots, 149,500 floor ticks, and 128,981,125 minimum gain quote lots. The editable UI example is separate. Review what you sign. The CLI uses only the separate generated payer:
 

@@ -128,7 +128,7 @@ export function mandateInstruction(actor: PublicKey, venue: Venue, tag: 0 | 1 | 
 
 export async function buildTransaction(connection: Connection, payer: PublicKey, instruction: TransactionInstruction, minContextSlot?: number) {
   const block = await connection.getLatestBlockhash('confirmed');
-  const message = new TransactionMessage({ payerKey: payer, recentBlockhash: block.blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_100_000 }), instruction] }).compileToV0Message();
+  const message = new TransactionMessage({ payerKey: payer, recentBlockhash: block.blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_100_000 }), instruction] }).compileToLegacyMessage();
   const transaction = new VersionedTransaction(message);
   if (transaction.serialize().length > 1232) throw new Error('Transaction exceeds wire limit');
   const simulation = await connection.simulateTransaction(transaction, { commitment: 'confirmed', sigVerify: false, minContextSlot });
