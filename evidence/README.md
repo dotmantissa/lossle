@@ -38,3 +38,5 @@ LiteSVM receipts are not public-cluster receipts. Failed logs are not confirmed 
 | Wire, compute and fees | The tested execute shape uses 648 bytes and 123,395 compute units; the landed local rollback still costs the keeper 5,000 lamports. |
 | Local RPC workbench | `workbench.webm`: inspected the exported snapshot, signed arm with the fixture owner, simulated and submitted from a separate keeper, confirmed the 40 SOL fill, then confirmed revoke. The rollback display uses the separate LiteSVM receipt. Browser automation is not trader feedback. |
 | Not demonstrated | Production liveness and account scale, exhaustive venue mutation paths, independent trader trials, or a public deployment. |
+
+See [active-market verification](ACTIVE_MARKET.md) for the native position-generation check, unrelated-fill replay, and read-only mainnet scope check. The separate AI trader proxy is not a human trial.
