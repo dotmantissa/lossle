@@ -1,0 +1,568 @@
+use std::{env, path::PathBuf};
+
+use lossle::{
+    ID,
+    policy::{Instruction as Mandate, Limits, POLICY_SEED, Policy, Rejection, Status},
+};
+use phoenix_rise_accounts::{orderbook::Orderbook, trader::Trader};
+use phoenix_rise_ix::{
+    constants::{
+        PROD_PHOENIX_GLOBAL_CONFIGURATION, PROD_PHOENIX_LOG_AUTHORITY, PROD_PHOENIX_PROGRAM_ID,
+    },
+    delegate_trader::{DelegateTraderParams, create_delegate_trader_ix},
+    hawkeye::{
+        HAWKEYE_PROGRAM_ID, HawkeyeReturnData, HawkeyeTraderViewAccounts, ViewMarginReturn,
+        create_hawkeye_view_margin_ix, decode_hawkeye_return_data,
+    },
+    market_order::{MarketOrderParams, create_place_market_order_ix},
+    types::{OrderFlags, SelfTradeBehavior, Side},
+};
+use phoenix_rise_litesvm_test::{
+    FixtureActor, SdkLocalnetContext, SdkLocalnetProgram, decode_fixture_instruction,
+    default_sdk_localnet_fixture, find_sdk_localnet_program_paths, parse_pubkey, parse_pubkeys,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use solana_compute_budget_interface::ComputeBudgetInstruction;
+use solana_instruction::{AccountMeta, Instruction, error::InstructionError};
+use solana_pubkey::Pubkey;
+use solana_transaction::{Message, Transaction};
+use solana_transaction_error::TransactionError;
+
+const PROGRAM: Pubkey = Pubkey::new_from_array(ID);
+const SYSTEM: Pubkey = Pubkey::new_from_array([0; 32]);
+const COMPUTE_CAP: u32 = 1_100_000;
+const WIRE_LIMIT: usize = 1232;
+const SOL_OPEN: u64 = 7000;
+const TRIM_CAP: u64 = 5000;
+const MIN_FILL: u64 = 3000;
+
+fn key(value: &str) -> Pubkey {
+    parse_pubkey(value).unwrap()
+}
+
+fn setup() -> SdkLocalnetContext {
+    let path = env::var_os("LOSSLE_SBF")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/lossle.so")
+        });
+    assert!(
+        path.is_file(),
+        "build the Lossle ELF first: {}",
+        path.display()
+    );
+    let paths = find_sdk_localnet_program_paths().expect("supply Phoenix, Ember and Hawkeye ELFs");
+    let fixture = default_sdk_localnet_fixture().expect("pinned Phoenix fixture decodes");
+    let mut context = SdkLocalnetContext::new_with_programs(
+        fixture,
+        paths,
+        [SdkLocalnetProgram::new(PROGRAM, path)],
+    );
+    for transaction in context.fixture.setup_transactions.clone() {
+        if transaction.name == "seedTaker0Collateral" {
+            let instructions = transaction
+                .instructions
+                .iter()
+                .map(|source| {
+                    let mut instruction = decode_fixture_instruction(source).unwrap();
+                    if matches!(
+                        source.name.as_str(),
+                        "emberDepositTaker0" | "depositTaker0PhoenixCollateral"
+                    ) {
+                        assert_eq!(
+                            &instruction.data[8..],
+                            &10_000_000_000_000_u64.to_le_bytes()
+                        );
+                    instruction.data[8..].copy_from_slice(&1_200_000_000_u64.to_le_bytes());
+                    }
+                    instruction
+                })
+                .collect::<Vec<_>>();
+            for instruction in instructions {
+                context.send_instructions(
+                    vec![instruction],
+                    &transaction.signer_seeds[0],
+                    &transaction.name,
+                );
+            }
+        } else {
+            context.send_fixture_transaction(&transaction.name);
+        }
+    }
+    context.add_signer("lossle-keeper-one", 2_000_000);
+    context.add_signer("lossle-keeper-two", 2_000_000);
+    context
+}
+
+fn book(context: &SdkLocalnetContext) -> Pubkey {
+    key(&context.market("SOL").orderbook)
+}
+
+fn policy_key(actor: &FixtureActor) -> Pubkey {
+    Pubkey::find_program_address(
+        &[POLICY_SEED, key(&actor.trader_account).as_ref()],
+        &PROGRAM,
+    )
+    .0
+}
+
+fn policy(context: &SdkLocalnetContext, actor: &FixtureActor) -> Policy {
+    borsh::from_slice(&context.svm.get_account(&policy_key(actor)).unwrap().data).unwrap()
+}
+
+fn delegate(context: &SdkLocalnetContext, actor: &FixtureActor) -> Pubkey {
+    let raw = context
+        .svm
+        .get_account(&key(&actor.trader_account))
+        .unwrap();
+    Pubkey::new_from_array(
+        *Trader::try_from_account_bytes(&raw.data)
+            .unwrap()
+            .header()
+            .position_authority(),
+    )
+}
+
+fn mandate(
+    context: &SdkLocalnetContext,
+    actor: &FixtureActor,
+    executor: Pubkey,
+    instruction: Mandate,
+) -> Instruction {
+    let mut accounts = vec![
+        AccountMeta::new(executor, true),
+        AccountMeta::new(policy_key(actor), false),
+        AccountMeta::new(key(&actor.trader_account), false),
+    ];
+    if matches!(instruction, Mandate::Arm { .. }) {
+        accounts.push(AccountMeta::new_readonly(SYSTEM, false));
+    }
+    accounts.extend([
+        AccountMeta::new_readonly(PROD_PHOENIX_PROGRAM_ID, false),
+        AccountMeta::new_readonly(PROD_PHOENIX_LOG_AUTHORITY, false),
+        AccountMeta::new(PROD_PHOENIX_GLOBAL_CONFIGURATION, false),
+    ]);
+    if matches!(instruction, Mandate::Disarm { .. }) {
+        accounts.push(AccountMeta::new_readonly(
+            Pubkey::new_from_array(policy(context, actor).previous_delegate),
+            false,
+        ));
+    } else {
+        let addresses = &context.fixture.addresses;
+        accounts.extend([
+            AccountMeta::new_readonly(HAWKEYE_PROGRAM_ID, false),
+            AccountMeta::new(key(&addresses.perp_asset_map), false),
+            AccountMeta::new(book(context), false),
+            AccountMeta::new(key(&context.market("SOL").spline), false),
+        ]);
+        accounts.extend(
+            parse_pubkeys(&addresses.global_trader_index)
+                .into_iter()
+                .map(|address| AccountMeta::new(address, false)),
+        );
+        accounts.extend(
+            parse_pubkeys(&addresses.active_trader_buffer)
+                .into_iter()
+                .map(|address| AccountMeta::new(address, false)),
+        );
+    }
+    Instruction {
+        program_id: PROGRAM,
+        accounts,
+        data: borsh::to_vec(&instruction).unwrap(),
+    }
+}
+
+fn native_order(
+    context: &SdkLocalnetContext,
+    actor: &FixtureActor,
+    symbol: &str,
+    side: Side,
+    cap: u64,
+    min: u64,
+    price: Option<u64>,
+    flags: OrderFlags,
+) -> Instruction {
+    let market = context.market(symbol);
+    let addresses = &context.fixture.addresses;
+    let mut order = MarketOrderParams::builder()
+        .trader(key(&actor.pubkey))
+        .trader_account(key(&actor.trader_account))
+        .perp_asset_map(key(&addresses.perp_asset_map))
+        .orderbook(key(&market.orderbook))
+        .spline_collection(key(&market.spline))
+        .global_trader_index(parse_pubkeys(&addresses.global_trader_index))
+        .active_trader_buffer(parse_pubkeys(&addresses.active_trader_buffer))
+        .side(side)
+        .num_base_lots(cap)
+        .min_base_lots_to_fill(min)
+        .self_trade_behavior(SelfTradeBehavior::Abort)
+        .match_limit(lossle::policy::MATCH_LIMIT)
+        .order_flags(flags)
+        .cancel_existing(false);
+    if let Some(price) = price {
+        order = order.price_in_ticks(price);
+    }
+    create_place_market_order_ix(order.build().unwrap())
+        .unwrap()
+        .into()
+}
+
+fn rotate_to(context: &mut SdkLocalnetContext, actor: &FixtureActor, position_authority: Pubkey) {
+    let params = DelegateTraderParams::builder()
+        .trader_wallet(key(&actor.pubkey))
+        .trader_account(key(&actor.trader_account))
+        .new_position_authority(position_authority)
+        .build()
+        .unwrap();
+    let instruction = create_delegate_trader_ix(params).unwrap();
+    context.send_instructions(
+        vec![instruction.into()],
+        &actor.seed,
+        "owner rotates Phoenix authority",
+    );
+}
+
+fn margin(context: &mut SdkLocalnetContext, actor: &FixtureActor) -> ViewMarginReturn {
+    let addresses = &context.fixture.addresses;
+    let instruction = create_hawkeye_view_margin_ix(HawkeyeTraderViewAccounts {
+        phoenix_program_id: PROD_PHOENIX_PROGRAM_ID,
+        global_config: PROD_PHOENIX_GLOBAL_CONFIGURATION,
+        global_trader_index: parse_pubkeys(&addresses.global_trader_index),
+        active_trader_buffer: parse_pubkeys(&addresses.active_trader_buffer),
+        perp_asset_map: key(&addresses.perp_asset_map),
+        trader: key(&actor.trader_account),
+    });
+    let result = context.send_instructions_with_metadata(
+        vec![instruction.into()],
+        "payer",
+        "Hawkeye margin read",
+    );
+    assert_eq!(result.return_data.program_id, HAWKEYE_PROGRAM_ID);
+    let HawkeyeReturnData::Margin(native) =
+        decode_hawkeye_return_data(&result.return_data.data).unwrap()
+    else {
+        panic!("not Hawkeye ViewMargin")
+    };
+    native
+}
+
+fn cushion(native: ViewMarginReturn) -> i64 {
+    native.effective_collateral_quote_lots
+        - i64::try_from(native.maintenance_margin_quote_lots).unwrap()
+}
+
+fn snapshot(context: &SdkLocalnetContext, actor: &FixtureActor, maker: &FixtureActor) -> Value {
+    let addresses = &context.fixture.addresses;
+    let digest = |address| {
+        context
+            .svm
+            .get_account(&address)
+            .map(|account| format!("{:x}", Sha256::digest(account.data)))
+    };
+    json!({
+        "policy": digest(policy_key(actor)),
+        "trader": digest(key(&actor.trader_account)),
+        "maker": digest(key(&maker.trader_account)),
+        "book": digest(book(context)),
+        "index": digest(key(&addresses.global_trader_index[0])),
+        "active": digest(key(&addresses.active_trader_buffer[0])),
+    })
+}
+
+fn wire(instructions: &[Instruction], payer: Pubkey) -> usize {
+    let transaction = Transaction::new_unsigned(Message::new(instructions, Some(&payer)));
+    bincode::serialized_size(&transaction).unwrap() as usize
+}
+
+fn limits(floor_ticks: u64, gain: u64) -> Limits {
+    Limits {
+        expiry_slot: 10_000,
+        deep_bps: 11_500,
+        trigger_bps: 13_000,
+        shallow_lots: MIN_FILL,
+        total_lots: TRIM_CAP + 1000,
+        shallow_loss: 10_000_000,
+        total_loss: 20_000_000,
+        floor_ticks,
+        min_lots: MIN_FILL,
+        min_gain: gain,
+    }
+}
+
+fn arm(context: &mut SdkLocalnetContext, actor: &FixtureActor, floor: u64, gain: u64) {
+    let instruction = mandate(
+        context,
+        actor,
+        key(&actor.pubkey),
+        Mandate::Arm {
+            expected_revision: 0,
+            limits: limits(floor, gain),
+        },
+    );
+    context.send_instructions(
+        budget(instruction),
+        &actor.seed,
+        "arm policy with native rotation",
+    );
+    assert_eq!(delegate(context, actor), policy_key(actor));
+    assert_eq!(policy(context, actor).revision, 1);
+}
+
+fn budget(instruction: Instruction) -> Vec<Instruction> {
+    vec![
+        ComputeBudgetInstruction::set_compute_unit_limit(COMPUTE_CAP),
+        instruction,
+    ]
+}
+
+fn book_trades(context: &SdkLocalnetContext) -> (u64, u64) {
+    let raw = context.svm.get_account(&book(context)).unwrap();
+    let decoded = Orderbook::try_from_account_bytes(&raw.data).unwrap();
+    (
+        decoded.header().trade_sequence_number().sequence_number,
+        decoded.header().total_taker_quote_lot_fees().as_inner(),
+    )
+}
+
+#[test]
+#[ignore = "requires compiled Lossle ELF and pinned Phoenix fixture program ELFs"]
+fn native_tie_depth_drift_rollback_and_revoke() {
+    let mut context = setup();
+    let actor = context.actor("taker0");
+    let maker = context.actor("orderbookTrader");
+    let drifter = context.actor("taker1");
+    let venue_delegate = delegate(&context, &actor);
+    for (symbol, lots) in [("SOL", SOL_OPEN), ("BTC", 100)] {
+        let instruction = native_order(
+            &context,
+            &actor,
+            symbol,
+            Side::Bid,
+            lots,
+            lots,
+            None,
+            OrderFlags::None,
+        );
+        context.send_instructions(
+            budget(instruction),
+            &actor.seed,
+            "open positions by matching fixture book",
+        );
+    }
+    let floor = context.market("SOL").price_usd_to_ticks(149.50, 6);
+    context.move_market_price_usd("SOL", 149.50);
+    let healthy = margin(&mut context, &actor);
+    assert_eq!(healthy.position_count, 2);
+    let mut at_trigger = None;
+    for btc_usd in (15_000..=100_000).rev().step_by(500) {
+        context.move_market_price_usd("BTC", f64::from(btc_usd));
+        let current = margin(&mut context, &actor);
+        let equity = i128::from(current.effective_collateral_quote_lots);
+        let maintenance = i128::from(current.maintenance_margin_quote_lots);
+        if current.is_liquidatable == 0
+            && equity > maintenance
+            && equity * 10_000 < maintenance * 11_500
+        {
+            at_trigger = Some(current);
+            break;
+        }
+    }
+    let pre = at_trigger
+        .unwrap_or_else(|| panic!("calibrate fixture into the deep band; healthy={healthy:?}"));
+    let shared = context.svm.clone();
+    let shake = native_order(
+        &context,
+        &drifter,
+        "SOL",
+        Side::Ask,
+        1000,
+        1000,
+        Some(floor),
+        OrderFlags::None,
+    );
+    let bot = native_order(
+        &context,
+        &actor,
+        "SOL",
+        Side::Ask,
+        TRIM_CAP + 1000,
+        MIN_FILL,
+        Some(floor),
+        OrderFlags::ReduceOnly,
+    );
+    let before_book = book_trades(&context);
+    let clean_bot = context.send_instructions_with_metadata(
+        budget(bot.clone()),
+        &actor.seed,
+        "clean native baseline",
+    );
+    let clean_margin = margin(&mut context, &actor);
+    let clean_gain = cushion(clean_margin) - cushion(pre);
+    let (clean_sequence, clean_fees) = book_trades(&context);
+    assert!(clean_sequence > before_book.0);
+    context.svm = shared.clone();
+    context.send_instructions(
+        budget(shake.clone()),
+        &drifter.seed,
+        "competing order consumes maker depth",
+    );
+    let drift_book = book_trades(&context);
+    let drift_bot = context.send_instructions_with_metadata(
+        budget(bot),
+        &actor.seed,
+        "native baseline on thinner book",
+    );
+    let drift_margin = margin(&mut context, &actor);
+    let drift_gain = cushion(drift_margin) - cushion(pre);
+    let (drift_sequence, drift_fees) = book_trades(&context);
+    assert!(drift_sequence > drift_book.0);
+    assert!(
+        clean_gain > drift_gain && clean_gain > 0,
+        "clean={clean_gain}; drift={drift_gain}"
+    );
+    let gain = u64::try_from(clean_gain.min((clean_gain + drift_gain.max(0)) / 2).max(1)).unwrap();
+    assert!(i128::from(gain) > i128::from(drift_gain));
+
+    context.svm = shared;
+    arm(&mut context, &actor, floor, gain);
+    let armed = context.svm.clone();
+    let keeper_seed = "lossle-keeper-one";
+    let payer = context.signer_pubkey(keeper_seed);
+    let execute = budget(mandate(
+        &context,
+        &actor,
+        payer,
+        Mandate::Execute {
+            expected_revision: 1,
+        },
+    ));
+    let size = wire(&execute, payer);
+    assert!(size <= WIRE_LIMIT);
+    let before_fee = context.svm.get_balance(&payer).unwrap();
+    let clean = context.send_instructions_with_metadata(
+        execute.clone(),
+        keeper_seed,
+        "Lossle accepts useful partial",
+    );
+    let confirmed = policy(&context, &actor);
+    let clean_fee = before_fee - context.svm.get_balance(&payer).unwrap();
+    assert_eq!(confirmed.status, Status::Consumed);
+    assert_eq!(confirmed.last_fill.filled_lots, 4000);
+    assert_eq!(confirmed.last_fill.cushion_gain as i64, clean_gain);
+    assert_eq!(
+        confirmed.last_fill.after.equity,
+        clean_margin.effective_collateral_quote_lots
+    );
+    assert!(clean.compute_units_consumed <= u64::from(COMPUTE_CAP));
+
+    context.svm = armed.clone();
+    context.send_instructions(
+        budget(shake),
+        &drifter.seed,
+        "same competing order consumes maker depth",
+    );
+    let before = snapshot(&context, &actor, &maker);
+    let before_fee = context.svm.get_balance(&payer).unwrap();
+    let rollback = context
+        .try_send_instructions_with_metadata(execute.clone(), keeper_seed)
+        .expect_err("thin partial must fail postcondition");
+    let failed_fee = before_fee - context.svm.get_balance(&payer).unwrap();
+    let after = snapshot(&context, &actor, &maker);
+    assert_eq!(
+        rollback.err,
+        TransactionError::InstructionError(1, InstructionError::Custom(Rejection::Cushion as u32)),
+        "{}",
+        rollback.meta.logs.join("\n")
+    );
+    assert!(
+        rollback
+            .meta
+            .logs
+            .iter()
+            .any(|entry| entry.contains("lossle: native IOC returned"))
+    );
+    assert_eq!(before, after);
+    let rollback_hashes = before;
+
+    context.svm = armed.clone();
+    let second_seed = "lossle-keeper-two";
+    let second = context.signer_pubkey(second_seed);
+    let second_execute = budget(mandate(
+        &context,
+        &actor,
+        second,
+        Mandate::Execute {
+            expected_revision: 1,
+        },
+    ));
+    context.send_instructions(
+        second_execute,
+        second_seed,
+        "independent second keeper succeeds",
+    );
+    assert_eq!(policy(&context, &actor).last_fill, confirmed.last_fill);
+
+    context.svm = armed.clone();
+    let revoke = mandate(
+        &context,
+        &actor,
+        key(&actor.pubkey),
+        Mandate::Disarm {
+            expected_revision: 1,
+        },
+    );
+    context.send_instructions(
+        budget(revoke),
+        &actor.seed,
+        "owner revokes policy and restores prior delegate",
+    );
+    assert_eq!(delegate(&context, &actor), venue_delegate);
+    assert_eq!(policy(&context, &actor).status, Status::Revoked);
+    let error = context
+        .try_send_instructions_with_metadata(execute, keeper_seed)
+        .unwrap_err();
+    assert_eq!(
+        error.err,
+        TransactionError::InstructionError(1, InstructionError::Custom(Rejection::Revision as u32))
+    );
+
+    context.svm = armed;
+    rotate_to(&mut context, &actor, key(&actor.pubkey));
+    let before = snapshot(&context, &actor, &maker);
+    let execute = mandate(
+        &context,
+        &actor,
+        payer,
+        Mandate::Execute {
+            expected_revision: 1,
+        },
+    );
+    let failure = context
+        .try_send_instructions_with_metadata(budget(execute), keeper_seed)
+        .unwrap_err();
+    assert_eq!(
+        failure.err,
+        TransactionError::InstructionError(1, InstructionError::Custom(Rejection::Delegate as u32))
+    );
+    assert_eq!(before, snapshot(&context, &actor, &maker));
+
+    let receipt = json!({
+        "kind": "lossle-native-litesvm-v1", "environment": "local LiteSVM; no public transaction", "release": env!("CARGO_PKG_VERSION"),
+        "policy": policy_key(&actor).to_string(), "revision": 1, "quoteDecimals": 6, "solLotDecimals": 2, "wireBytes": size,
+        "trigger": { "equity": pre.effective_collateral_quote_lots, "maintenance": pre.maintenance_margin_quote_lots },
+        "mandate": { "floorTicks": floor, "minLots": MIN_FILL, "maxLots": TRIM_CAP + 1000, "minGain": gain },
+        "tie": { "lots": confirmed.last_fill.filled_lots, "cushionGain": clean_gain, "slot": confirmed.last_fill.slot, "equityAfter": clean_margin.effective_collateral_quote_lots, "maintenanceAfter": clean_margin.maintenance_margin_quote_lots, "nativeTakerFeeQuoteLots": clean_fees - before_book.1, "policyLoss": confirmed.used_loss, "botCompute": clean_bot.compute_units_consumed, "lossleCompute": clean.compute_units_consumed, "keeperFeeLamports": clean_fee },
+        "depthDrift": { "baselineCushionGain": drift_gain, "baselineEquityAfter": drift_margin.effective_collateral_quote_lots, "baselineMaintenanceAfter": drift_margin.maintenance_margin_quote_lots, "matchSequenceIncrease": drift_sequence - drift_book.0, "baselineTakerFeeQuoteLots": drift_fees - drift_book.1, "botCompute": drift_bot.compute_units_consumed, "lossleCompute": rollback.meta.compute_units_consumed, "keeperFeeLamports": failed_fee, "reason": "Cushion", "matchedCpiReturned": true, "confirmedFill": false, "beforeHashes": rollback_hashes, "rollbackHashesUnchanged": true },
+        "authority": { "secondKeeperSucceeded": true, "ownerRevoked": true, "nativeRotationStopsExecution": true }
+    });
+    if let Some(path) = env::var_os("LOSSLE_EVIDENCE") {
+        std::fs::write(
+            path,
+            format!("{}\n", serde_json::to_string_pretty(&receipt).unwrap()),
+        )
+        .unwrap();
+    }
+    println!("{}", receipt);
+}

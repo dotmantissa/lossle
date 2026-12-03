@@ -1,3 +1,4 @@
 [workspace]
-members = ["programs/lossle"]
+members = ["programs/lossle", "tests/litesvm"]
+default-members = ["programs/lossle"]
 resolver = "3"
