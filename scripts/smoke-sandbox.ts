@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { Connection, Keypair, Transaction, type TransactionInstruction } from '@solana/web3.js';
@@ -56,12 +56,15 @@ async function run(thin: boolean) {
   const execute = await send(keeper, { action: 'execute', revision: 1n }, thin ? 6014 : undefined);
   const observed = await readSandbox(connection, owner.publicKey, nonce);
   assert(observed?.policy);
+  let rollback: { before: string; after: string; attemptedFill: true } | undefined;
   if (thin) {
     const after = await connection.getAccountInfo(address);
-    assert(after?.data.equals(before.data), 'Rejected synthetic fill must leave fixture bytes unchanged');
+    assert(after && after.data.equals(before.data), 'Rejected synthetic fill must leave fixture bytes unchanged');
     const failed = await connection.getTransaction(execute, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
     assert(failed?.meta?.logMessages?.some((log) => log.includes('synthetic fill before settlement')));
     assert.equal(observed.policy.status, 'Armed');
+    const hash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+    rollback = { before: hash(before.data), after: hash(after.data), attemptedFill: true };
   } else {
     assert.equal(observed.lots, 3_000n);
     assert.equal(observed.policy.status, 'Consumed');
@@ -74,7 +77,7 @@ async function run(thin: boolean) {
   assert.equal(revoked?.policy?.revision, 2n);
   return {
     fixture: address.toBase58(), nonce: nonce.toString(), initialize, arm, wrongOwnerExecute, wrongKeeperRevoke, reduceDepth, execute, disarm,
-    keptLots: observed.policy.lastFill.lots.toString(), gainQuoteLots: observed.policy.lastFill.gain.toString(), rolledBack: thin,
+    keptLots: observed.policy.lastFill.lots.toString(), gainQuoteLots: observed.policy.lastFill.gain.toString(), rollback,
   };
 }
 

@@ -1,0 +1,47 @@
+{
+  "cluster": "solana devnet",
+  "venue": "synthetic (not Phoenix)",
+  "program": "5CGk4mJrKXwdngy4kMrvK1eijGdy2wLJC7zPfw4xefZj",
+  "owner": "85QNnoXrxtHPMn8aYSPSE6ur82XUin6MJ6aJcqiFoeaC",
+  "keeper": "84BbWEfKarcBpJvViUMWZ1NYy7JiziSsNFgzg9yaNBm",
+  "clean": {
+    "fixture": "79j3tY63szqB4qt41PW2CZpX5LtmFtZbxuaACxQ1k7ei",
+    "nonce": "8848499220242489266",
+    "initialize": "3MyPAQocKNg84HVQmyE3p9btQsZLNtfNGuyQs5xh6njbSKEm5YfPLfCQPxXMP6Ey5vwzSpuaj5RYqZBxLpR7pQDU",
+    "arm": "fZBuhz9qNX2HPMxp47PcqKpJoTpdhjoUDuPePbocgwMB22Z9US3kPA9nfEQXydDVvy2uohqSx5GbDkyfAiDmgv7",
+    "wrongOwnerExecute": "2X4QFKfUJei44kdN1GR5tWk7xkmRWj9azBxiBFfauo6re4Zg6mXCe5vDQTfvw5YdRYLVAEMa79AUj77K8iHYnYNm",
+    "wrongKeeperRevoke": "4e6uxjVGpgdXZNnc4E77PPbPwvLMFeQo3HsZ7VNRcTZCspC9U1ipBzQShq2LcQFRUX2ec4MLBXPzEBg1U3cCdqAB",
+    "execute": "4cvBbiLjewKwLjFJfemJrrykev67jxGK7hKr2L7MMx9SgUfpA1TGKrkJnRu3qT39h5pgTe4zjGCVFm1KVfwGLn7u",
+    "disarm": "2TahmLMJszrdeuqpAkM1upHZZvnEj2E5PkDBzb2n15y5NCSviQS2UgW6RpzVn36oAxpNmEYQYpcFqBk5U1ThP5pV",
+    "keptLots": "4000",
+    "gainQuoteLots": "147407000"
+  },
+  "adverse": {
+    "fixture": "Ag5Q89RJCjreNjVxEBQ7VrX6QLTxRYEsovzKN4SYQwJM",
+    "nonce": "4366059793693025814",
+    "initialize": "UMneTfVhZ8Yv6puVXaPHYUQ33wFtYQXCACGkzvV5TdSWFPWUzaSc6xvUfonCrv6ZAgDkUq13PZEmmM6A6aNQAVY",
+    "arm": "62deRqCjo2T8iUYNdiqsRTNgvukHZXEB3tFxtY1ooG4Jayrd817S4YDNwFBAGNA1C5aMX8HYLoFvRFvwBkjy4s9r",
+    "wrongOwnerExecute": "4jd6WiRkT91VtXykNhRJW27HpYdaAYPWnMexbfBnWq7P5nhzfHiYBaee5mSF7d7uHhFGe3gYAQhUMn7CoSvdS8aF",
+    "wrongKeeperRevoke": "59cBLfYhyzjkUn7DEZMzCF97g9MPXPwZEKk7XH77dCFEdbCxnrfPtEdjedtQ7s1bji6JjRZR12x2UisxAKK9ABRB",
+    "reduceDepth": "4DnZpWsbpQBnMtFZUYG86PMJTAVYo8FyDymoYUaSYPwpEU9JTU6mYdc55oAqL2bkjppgRwvN9PYYro24VYat1Eae",
+    "execute": "m5VkzSXPeVdXbwWwSzaeTCPBNJZgTLh6fMTd2XU4ZkNZhhMvs8AjCfjCHhDRxTSU9ajSH6pM5x2MNgAqC66BTGu",
+    "disarm": "2UNb2SRrPb8cKg3HJTiJ1q2njFWmSevvjHFnGAKKFou8mvwK2xhhBUGKHVNES2Tt2Wtu7y65Doma8dKzzzFTXb2z",
+    "keptLots": "0",
+    "gainQuoteLots": "0",
+    "rollback": {
+      "before": "577a06ea7f699a5566ccfd31746a57704355a21f450c2024d6f9f1ef3c78e41b",
+      "after": "577a06ea7f699a5566ccfd31746a57704355a21f450c2024d6f9f1ef3c78e41b",
+      "attemptedFill": true
+    }
+  },
+  "deployment": {
+    "signature": "Wchka93LwwpKNpWip7X72ySTvNdqWsZjp1NDFoPLH9b7Zba3MeE89TyLeupWM8ANzwCQBYdZFe6ugv8UhFRfUsu",
+    "slot": 529177261,
+    "programData": "3CzDYJg9TBoXGjQviqNZkoiuE7dMwe8eGo2H18jj68fS",
+    "upgradeAuthority": null,
+    "elfBytes": 68712,
+    "elfSha256": "1ebde5719d7a6cb58ee736174d7c948702bceae12d1bff55aac55dab9ab4578f",
+    "buildSourceCommit": "ab9699d49e334803879d94e17c3331ecbcbe38b4",
+    "buildFeature": "devnet-sandbox"
+  }
+}

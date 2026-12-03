@@ -40,3 +40,5 @@ LiteSVM receipts are not public-cluster receipts. Failed logs are not confirmed 
 | Not demonstrated | Production liveness and account scale, exhaustive venue mutation paths, independent trader trials, or a public deployment. |
 
 See [active-market verification](ACTIVE_MARKET.md) for the native position-generation check, unrelated-fill replay, and read-only mainnet scope check. The separate AI trader proxy is not a human trial.
+
+The [public devnet sandbox receipt](devnet.json) is separate from `native.json`. It proves deployment, direct third-party calls, role enforcement, kept synthetic partial, and runtime rollback with a modeled book. The real Phoenix/Hawkeye replay above is local, not a devnet trading receipt.
