@@ -1,4 +1,11 @@
-use std::{env, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 use lossle::{
     ID,
@@ -17,6 +24,7 @@ use phoenix_rise_ix::{
     market_order::{MarketOrderParams, create_place_market_order_ix},
     types::{OrderFlags, SelfTradeBehavior, Side},
 };
+use phoenix_rise_litesvm_test::sdk_localnet_seed_bytes;
 use phoenix_rise_litesvm_test::{
     FixtureActor, SdkLocalnetContext, SdkLocalnetProgram, decode_fixture_instruction,
     default_sdk_localnet_fixture, find_sdk_localnet_program_paths, parse_pubkey, parse_pubkeys,
@@ -25,6 +33,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use solana_compute_budget_interface::ComputeBudgetInstruction;
 use solana_instruction::{AccountMeta, Instruction, error::InstructionError};
+use solana_keypair::Keypair;
 use solana_pubkey::Pubkey;
 use solana_transaction::{Message, Transaction};
 use solana_transaction_error::TransactionError;
@@ -336,6 +345,64 @@ fn book_trades(context: &SdkLocalnetContext) -> (u64, u64) {
     )
 }
 
+fn export_workbench(
+    context: &SdkLocalnetContext,
+    actor: &FixtureActor,
+    floor: u64,
+    gain: u64,
+    root: &Path,
+) {
+    let accounts_dir = root.join("accounts");
+    fs::create_dir_all(&accounts_dir).unwrap();
+    let addresses = &context.fixture.addresses;
+    let keeper = "lossle-keeper-one";
+    let mut keys = BTreeSet::from([context.signer_pubkey(keeper)]);
+    for transaction in &context.fixture.setup_transactions {
+        keys.extend(transaction.instructions.iter().flat_map(|instruction| {
+            instruction
+                .accounts
+                .iter()
+                .map(|account| key(&account.pubkey))
+        }));
+    }
+    for address in keys {
+        let Some(account) = context.svm.get_account(&address) else {
+            continue;
+        };
+        if account.executable
+            || account.owner.to_string().starts_with("Sysvar")
+            || account.lamports == 0
+        {
+            continue;
+        }
+        fs::write(accounts_dir.join(format!("{address}.json")), serde_json::to_vec(&json!({ "pubkey": address.to_string(), "account": {
+            "lamports": account.lamports, "owner": account.owner.to_string(), "data": [STANDARD.encode(account.data), "base64"], "executable": false, "rentEpoch": account.rent_epoch
+        }})).unwrap()).unwrap();
+    }
+    for (name, seed) in [
+        ("owner-keypair.json", actor.seed.as_str()),
+        ("keeper-keypair.json", keeper),
+    ] {
+        let signer = Keypair::new_from_array(sdk_localnet_seed_bytes(
+            &context.fixture.keypair_base_seed,
+            seed,
+        ));
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.join(name))
+            .unwrap();
+        serde_json::to_writer(file, &signer.to_bytes().as_slice()).unwrap();
+    }
+    fs::write(root.join("keeper.json"), serde_json::to_vec_pretty(&json!({
+        "rpc": "http://127.0.0.1:8899", "trader": actor.trader_account, "owner": actor.pubkey, "assets": addresses.perp_asset_map,
+        "book": book(context).to_string(), "spline": context.market("SOL").spline,
+        "index": addresses.global_trader_index[0], "active": addresses.active_trader_buffer[0], "keeperKeypair": root.join("keeper-keypair.json"),
+        "fixtureFloorTicks": floor, "fixtureMinGainQuoteLots": gain,
+    })).unwrap()).unwrap();
+}
+
 #[test]
 #[ignore = "requires compiled Lossle ELF and pinned Phoenix fixture program ELFs"]
 fn native_tie_depth_drift_rollback_and_revoke() {
@@ -632,6 +699,7 @@ fn native_tie_depth_drift_rollback_and_revoke() {
     );
     assert_eq!(paired, snapshot(&context, &actor, &maker));
 
+    let workbench = shared.clone();
     context.svm = shared;
     arm(&mut context, &actor, floor, 1);
     context.move_market_price_usd("BTC", f64::from(btc_trigger + 1_500));
@@ -654,6 +722,11 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         (Status::Reserved, MIN_FILL)
     );
     assert_eq!(reserved.limits.total_lots - reserved.used_lots, MIN_FILL);
+
+    if let Some(path) = env::var_os("LOSSLE_WORKBENCH_DIR") {
+        context.svm = workbench;
+        export_workbench(&context, &actor, floor, gain, Path::new(&path));
+    }
 
     let receipt = json!({
         "kind": "lossle-native-litesvm-v1", "environment": "local LiteSVM; no public transaction", "release": env!("CARGO_PKG_VERSION"),

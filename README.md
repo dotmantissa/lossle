@@ -1,0 +1,40 @@
+# Lossle
+
+Lossle lets a Phoenix cross-margin trader authorize a bounded SOL trim without handing a keeper a trading key. It sends a price-limited, reduce-only IOC and commits only if the actual fill improves both the maintenance ratio and the dollar cushion within the signed limits. It is not insurance, financial advice, or a guarantee of execution or liquidation avoidance.
+
+**Status: real-program local prototype.** In the pinned LiteSVM replay, both Lossle and a native IOC baseline fill **40 SOL** on the same clean book. The cushion rises **$147.407**. After the same maker-depth change, the baseline fills **30 SOL** and adds **$110.55525**, below the signed **$128.981125** minimum. Lossle reaches matching and rolls the IOC back; hashes for the rule, trader, maker, book, index and active buffer are unchanged. A separate keeper succeeds, native delegate rotation stops execution, and the owner can revoke. See [`evidence/native.json`](evidence/native.json).
+
+## Reproduce
+
+Prerequisites: host Rust 1.95+, Git, a C toolchain, Node 22.12+ and Agave `cargo-build-sbf` / `solana-test-validator`. Use a dedicated local machine or test account. See [`evidence/README.md`](evidence/README.md) for the pinned toolchain, ELF hashes, native tests, and the upstream wrapper failure.
+
+```sh
+cargo test --locked -p lossle
+npm ci
+npm test
+npm run build
+bash scripts/local-workbench.sh prepare
+```
+
+`prepare` builds the program, obtains the public Phoenix and Hawkeye ELFs with read-only RPC requests, runs the real LiteSVM experiment, and prints the local snapshot directory. Run `bash scripts/local-workbench.sh serve <fixture-dir>` in one terminal, then `npm run dev` in another. The workbench reads the seeded local account at `http://127.0.0.1:8899`; the evidence viewer also works without a validator. Do not reuse, fund, or import the deterministic fixture keys into a wallet that holds public-cluster funds. For interactive signing use a disposable wallet profile with only the generated `owner-keypair.json`; the fixture directory is Git-ignored.
+
+The exact native replay terms are 3,000 minimum/shallow lots, 6,000 total lots, 10,000,000 shallow / 20,000,000 total loss quote lots, 149,500 floor ticks, and 128,981,125 minimum gain quote lots. The editable UI example is separate. Review what you sign. The CLI uses only the separate generated payer:
+
+```sh
+npm run keeper -- <fixture-dir>/keeper.json --once
+npm run keeper -- <fixture-dir>/keeper.json --send-local
+```
+
+The keeper simulates by default. It refuses non-loopback RPC, stale marks, an unsupported payer, or failed simulation, and caps fees at 100,000 lamports per run. A landed failure can still charge the keeper. The validator snapshot does not continuously update its oracle; after 32 slots the keeper intentionally refuses it. Restart from a fresh fixture for a timed local workflow. The LiteSVM proof is deterministic and independent of this window.
+
+## Scope and trust
+
+- One fixture-shaped Phoenix cross account: long SOL and BTC, quote collateral, no conditional/legacy stops, resting orders, splines or additional exposure, and one arena per Phoenix index/buffer. The on-chain accounts and Hawkeye return data are checked; clients cannot supply order payloads.
+- The owner can revoke and restore the prior position authority in one transaction, or stop Lossle immediately using native Phoenix position-authority rotation. The PDA can only sign the derived IOC, not a withdrawal or arbitrary order.
+- Phoenix’s trader sequence did not advance through the tested active-position close/reopen. The guard also binds native position generations and allows **at most one intervening SOL trade event** since arming or the last accepted fill. This deliberately conservative local constraint allows the demonstrated one-match depth drift but does not establish production usability or coverage of every privileged Phoenix mutation path.
+- Positive observed declines in effective collateral consume the allowance; gains do not replenish it. A deep partial consumes the rule even if health remains below the trigger. Price gaps, weak depth, limits, stale observations or absent keepers can all result in no fill.
+- No public Solana deployment, public funds, independently observed trader trial, or hackathon submission is claimed. The browser and validator are local tooling, and a receipt is not an explorer link.
+
+## Credits
+
+Ellipsis Labs’ Phoenix Eternal matches trades, Hawkeye computes risk, and the pinned Rise SDK provides the account decoders, CPI and native fixture. Lossle adds the signed mandate, position guard, outcome rollback, independent keeper, and review and evidence workbench. See [`LOSSLE_IMPLEMENTATION_PLAN.md`](LOSSLE_IMPLEMENTATION_PLAN.md) for the original plan.

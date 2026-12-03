@@ -22,7 +22,18 @@ The RPC flag only reads program bytes. It does not send a transaction. To reprod
 | Ember | `cbf33bb02b0f6b30dcc8083e80ee7e3e9565647236b084074fc754aa6753ded0` |
 | Hawkeye | `20ce7b3580d8ead7000778c7f1622c9d1e4df0525e68b39bb34ff6822795dd84` |
 | Flight | `4346e812ddcd996c2d924a462099f73e27a61e0416ee181343b4621c47f27b08` |
+| Lossle | `8d9e667833cac27df5e87f022d66208047fd2ca034aab0229c8c86a0aea48e99` |
 
 The pinned upstream close-and-withdraw wrapper compiled to `6d6527e09aa7065de8481eb556cb0326f7b79fbfdd4aef99186a947dbefd61a3` with a 4,480-byte stack-frame diagnostic. Its integration test opened a native BTC position and authenticated Hawkeye margin and asset reads, then failed on the wrapper's account borrow during the close-and-withdraw flow. This is **not** a passing upstream replay. Lossle uses a separate wrapper and does not call that reference program or withdraw funds.
 
 LiteSVM receipts are not public-cluster receipts. Failed logs are not confirmed trades. The fee payer may still be charged on landed failure; hashes cover writable protocol and policy state, not the fee payer's lamports.
+
+## What is proven
+
+| Check | Evidence |
+| --- | --- |
+| Native clean tie and adverse match rollback | `native.json`: equal kept fill, distinct adverse native match, failure after native CPI, unchanged hashes. |
+| Delegation and position | Separate payer, owner revoke, native rotation, actual same-size SOL close/reopen rejection, and mark-only updates. |
+| Tranches and bounds | Native shallow exact-minimum fill preserves the remaining tranche. Rust tests verify the cumulative caps, terminal deep state, expiry and exact health bands. |
+| Wire, compute and fees | The tested execute shape uses 648 bytes and 123,395 compute units; the landed local rollback still costs the keeper 5,000 lamports. |
+| Not demonstrated | Production liveness and account scale, exhaustive venue mutation paths, independent trader trials, or a public deployment. |

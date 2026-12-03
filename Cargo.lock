@@ -2418,6 +2418,7 @@ dependencies = [
 name = "lossle-litesvm"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bincode",
  "borsh",
  "lossle",
@@ -2428,6 +2429,7 @@ dependencies = [
  "sha2 0.10.9",
  "solana-compute-budget-interface",
  "solana-instruction",
+ "solana-keypair",
  "solana-pubkey 4.2.0",
  "solana-transaction",
  "solana-transaction-error",
