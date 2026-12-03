@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["shared/**/*.ts", "keeper/**/*.ts", "app/**/*.ts"]
+  "include": ["shared/**/*.ts", "keeper/**/*.ts", "app/**/*.ts", "scripts/**/*.ts"]
 }
