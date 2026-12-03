@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f4f4eb" />
+  <meta name="description" content="Review, arm and revoke a bounded Phoenix SOL trim on a local Solana fixture." />
+  <title>Lossle · Perp mandate workbench</title>
+</head>
+<body>
+  <header class="top">
+    <div class="frame top-inner"><a href="#workspace" class="wordmark" aria-label="Lossle workbench"><svg viewBox="0 0 30 30" width="29" height="29" aria-hidden="true"><path d="M3 4h10v10h14v12H3Z" fill="currentColor"/><path d="M10 10h6v5h7v5H10Z" fill="#b6ec75"/></svg>Lossle</a><nav aria-label="On this page"><a href="#workspace">Workbench</a><a href="#evidence">Evidence</a></nav><span class="local">Local only</span></div>
+  </header>
+  <main class="frame" id="workspace">
+    <div class="intro"><h1>Set the terms.<br />Then step away.</h1><p>Authorize one bounded SOL reduction on a Phoenix cross-margin account. Keep the fill only if it improves your margin cushion on the terms you sign.</p></div>
+    <div class="desk">
+      <section class="state" aria-labelledby="state-title">
+        <div class="section-head"><h2 id="state-title">Account state</h2><span id="status" class="status" role="status">Not inspected</span></div>
+        <p id="observed" class="subdued">Inspect a local fixture to read confirmed policy state and Hawkeye margin.</p>
+        <h3>Health bands <span class="subdued">/ illustrative until inspected</span></h3>
+        <div class="bands" aria-label="Trigger bands"><div><strong>Refuse</strong><span>≤ 100%</span></div><div><strong>Deep</strong><span id="deep-band">&lt; 115%</span></div><div><strong>Shallow</strong><span id="shallow-band">&lt; 130%</span></div><div><strong>Wait</strong><span id="wait-band">≥ 130%</span></div></div>
+        <dl id="facts" class="facts"><div><dt>Observed health</dt><dd>—</dd></div><div><dt>Best bid · ticks</dt><dd>—</dd></div><div><dt>Used / remaining</dt><dd>—</dd></div><div><dt>Position witness</dt><dd>—</dd></div></dl>
+        <details><summary>Local connection and account keys</summary>
+          <form id="connection" class="connection">
+            <label>RPC endpoint<input name="rpc" type="url" value="http://127.0.0.1:8899" required /></label>
+            <label>Trader<input name="trader" value="GHkq1eHeZGi96RmGPZ23e3BDEcdfpPzsPwpYdm17SWgc" required /></label>
+            <label>Asset map<input name="assets" value="2yLiFHyZiTj6339LJfn8PJfZPNpxdtDsq6iXi8A7Xt67" required /></label>
+            <label>SOL orderbook<input name="book" value="CByKdU5zCv8Z6Wf99nv7AbfXiLk1fCptyhAkq7cTJgAD" required /></label>
+            <label>Spline collection<input name="spline" value="4NQqRHeBdLx9rcyNUoAfHkFmpk28JDNcAEmdMiTviYsn" required /></label>
+            <label>Trader index<input name="index" value="HCrPXLByGqRh2szQi3gj7oRdRVBNi1gccAyn4CQCT3HK" required /></label>
+            <label>Active buffer<input name="active" value="2U32rSzzrQS3eVmGHsnbw5kcqKF3wQXpHGd3hMq5YJok" required /></label>
+          </form>
+        </details>
+        <div class="actions"><button type="submit" form="connection" class="secondary">Inspect local account</button><button type="button" id="revoke" class="danger" disabled>Revoke rule</button></div>
+        <div id="receipt"></div>
+      </section>
+      <section class="ticket" aria-labelledby="ticket-title">
+        <div class="section-head"><h2 id="ticket-title">Trim mandate</h2><span class="instrument">SOL · PERP</span></div>
+        <p class="subdued">Editable example. All quantities use native lots or ticks.</p>
+        <form id="limits">
+          <fieldset><legend>Trigger and lifetime</legend><div class="inputs"><label>Deep threshold (bps)<input name="deepBps" inputmode="numeric" value="11500" required /></label><label>Shallow trigger (bps)<input name="triggerBps" inputmode="numeric" value="13000" required /></label><label>Expiry slot<input name="expirySlot" inputmode="numeric" placeholder="Inspect to set" required /></label></div></fieldset>
+          <fieldset><legend>Order and outcome</legend><div class="inputs"><label>Price floor (ticks)<input name="floorTicks" inputmode="numeric" value="65400" required /></label><label>Minimum fill (base lots)<input name="minLots" inputmode="numeric" value="1000" required /></label><label>Minimum gain (quote lots)<input name="minGain" inputmode="numeric" value="10000000" required /></label></div></fieldset>
+          <fieldset><legend>Tranche allowances</legend><div class="inputs two"><label>Shallow size (base lots)<input name="shallowLots" inputmode="numeric" value="1250" required /></label><label>Total size (base lots)<input name="totalLots" inputmode="numeric" value="2500" required /></label><label>Shallow loss (quote lots)<input name="shallowLoss" inputmode="numeric" value="2500000" required /></label><label>Total loss (quote lots)<input name="totalLoss" inputmode="numeric" value="5000000" required /></label></div></fieldset>
+          <button type="submit" class="primary" id="review" disabled>Review exact mandate</button>
+        </form>
+      </section>
+    </div>
+    <p id="notice" class="notice" role="status">No wallet connection is needed to view recorded evidence.</p>
+    <section id="review-panel" class="review" aria-labelledby="review-title" hidden><h2 id="review-title">Review before signing</h2><p>This replaces the native position delegate with the policy PDA. A successful deep partial consumes the rule even if health stays below the trigger. A keeper pays its own fees.</p><dl id="signing-facts" class="facts"></dl><div class="actions"><button id="arm" type="button" class="primary">Simulate and sign arm</button><button id="cancel" type="button" class="secondary">Back to terms</button></div></section>
+    <section class="evidence" id="evidence" aria-labelledby="evidence-title"><h2 id="evidence-title">Execution evidence</h2><p class="subdued">Recorded runs are local LiteSVM fixtures, not public transactions.</p><div id="evidence-content"><p>No verified native receipt is bundled with this build.</p></div></section>
+    <footer>Not insurance or financial advice. Lossle does not guarantee fills or prevent liquidation. <a href="https://github.com/dotmantissa/lossle">Source and reproduction</a></footer>
+  </main>
+  <script type="module" src="/main.ts"></script>
+</body>
+</html>
