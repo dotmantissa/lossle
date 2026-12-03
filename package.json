@@ -1,0 +1,22 @@
+{
+  "name": "lossle-local-workbench",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "keeper": "tsx keeper/main.ts",
+    "test": "tsx --test keeper/keeper.test.ts",
+    "dev": "vite app --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build app"
+  },
+  "dependencies": {
+    "@ellipsis-labs/rise": "0.12.1",
+    "@solana/web3.js": "1.98.4",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.5",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.1"
+  }
+}
