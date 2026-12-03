@@ -10,5 +10,14 @@ crate-type = ["cdylib", "lib"]
 
 [dependencies]
 borsh = { version = "=1.7.0", features = ["derive"] }
+phoenix-rise-accounts = { git = "https://github.com/Ellipsis-Labs/rise-public", rev = "84e95e5946aae60d4911ec509d43c1c27d5d3a62" }
+phoenix-rise-ix = { git = "https://github.com/Ellipsis-Labs/rise-public", rev = "84e95e5946aae60d4911ec509d43c1c27d5d3a62", features = ["cpi"] }
+pinocchio = "=0.9.3"
+pinocchio-system = "=0.3.0"
 proc-macro-crate = "=3.4.0"
+solana-pubkey = { version = "=4.2.0", features = ["curve25519"] }
 toml_parser = "=1.0.6"
+
+[lints.rust.unexpected_cfgs]
+check-cfg = ['cfg(target_os, values("solana"))']
+level = "allow"

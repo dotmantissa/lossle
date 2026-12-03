@@ -185,6 +185,7 @@ fn revision_expiry_delegation_and_position_witness_are_independent() {
 fn codec_is_strict_and_inactive_records_keep_their_size() {
     let mut rule = arm();
     let encoded = borsh::to_vec(&rule).unwrap();
+    assert_eq!(encoded.len(), POLICY_SIZE);
     assert_eq!(&encoded[..8], &POLICY_TAG);
     assert_eq!(borsh::from_slice::<Policy>(&encoded).unwrap(), rule);
     rule.revoke(OWNER, 1).unwrap();

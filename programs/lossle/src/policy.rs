@@ -5,6 +5,7 @@ pub const POLICY_TAG: [u8; 8] = *b"LOSSLE01";
 pub const POLICY_SEED: &[u8] = b"lossle-policy-v1";
 pub const MAINTENANCE_BPS: u16 = 10_000;
 pub const MATCH_LIMIT: u64 = 16;
+pub const POLICY_SIZE: usize = 322;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
