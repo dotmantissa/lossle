@@ -11,7 +11,13 @@ use lossle::{
     ID,
     policy::{Instruction as Mandate, Limits, POLICY_SEED, Policy, Rejection, Status},
 };
-use phoenix_rise_accounts::{orderbook::Orderbook, pda::derive_stop_loss_address, trader::Trader};
+use phoenix_rise_accounts::{
+    active_trader_buffer::{ActiveTraderBuffer, TraderPositionId},
+    global_trader_index::GlobalTraderIndex,
+    orderbook::{NodePointer, Orderbook},
+    pda::derive_stop_loss_address,
+    trader::Trader,
+};
 use phoenix_rise_ix::{
     constants::{
         PROD_PHOENIX_GLOBAL_CONFIGURATION, PROD_PHOENIX_LOG_AUTHORITY, PROD_PHOENIX_PROGRAM_ID,
@@ -345,6 +351,55 @@ fn book_trades(context: &SdkLocalnetContext) -> (u64, u64) {
     )
 }
 
+fn position_sample(context: &SdkLocalnetContext, actor: &FixtureActor) -> Value {
+    let address = key(&actor.trader_account);
+    let raw = context.svm.get_account(&address).unwrap();
+    let trader = Trader::try_from_account_bytes(&raw.data).unwrap();
+    let header = trader.header();
+    let addresses = &context.fixture.addresses;
+    let index_raw = context
+        .svm
+        .get_account(&key(&addresses.global_trader_index[0]))
+        .unwrap();
+    let active_raw = context
+        .svm
+        .get_account(&key(&addresses.active_trader_buffer[0]))
+        .unwrap();
+    let index = GlobalTraderIndex::try_from_account_buffers([index_raw.data.as_slice()]).unwrap();
+    let active =
+        ActiveTraderBuffer::try_from_account_buffers([active_raw.data.as_slice()]).unwrap();
+    let book_raw = context.svm.get_account(&book(context)).unwrap();
+    let sol = Orderbook::try_from_account_bytes(&book_raw.data)
+        .unwrap()
+        .header()
+        .asset_id();
+    let hot = index.index(&address);
+    let position = match hot {
+        Some(trader_id) => active
+            .get_position(&TraderPositionId::new(NodePointer::new(trader_id), sol))
+            .map(|entry| entry.position),
+        None => trader
+            .positions()
+            .find(|(asset, _)| *asset == u64::from(sol))
+            .map(|(_, entry)| entry.to_position()),
+    };
+    let state = index.get(&address).unwrap_or(header.trader_state);
+    json!({
+        "hot": hot.is_some(),
+        "traderSequence": header.sequence_number().sequence_number,
+        "traderSequenceSlot": header.sequence_number().last_update_slot,
+        "globalPositionSequence": state.global_position_sequence_number,
+        "coldGlobalPositionSequence": header.trader_state.global_position_sequence_number,
+        "collateral": state.quote_lot_collateral.as_inner(),
+        "marketSequence": book_trades(context).0,
+        "sol": position.map(|position| json!({
+            "lots": position.base_lot_position.as_inner(),
+            "virtualQuote": position.virtual_quote_lot_position.as_inner(),
+            "generation": position.position_sequence_number,
+        })),
+    })
+}
+
 fn export_workbench(
     context: &SdkLocalnetContext,
     actor: &FixtureActor,
@@ -629,8 +684,53 @@ fn native_tie_depth_drift_rollback_and_revoke() {
 
     context.svm = armed;
     let previously_armed = policy(&context, &actor);
+    let armed_position = position_sample(&context, &actor);
+    context.svm.warp_to_slot(5);
     rotate_to(&mut context, &actor, key(&actor.pubkey));
+    assert_eq!(armed_position, position_sample(&context, &actor));
     context.move_market_price_usd("BTC", 100_000.0);
+    let unmodified = context.svm.clone();
+    let partial = native_order(
+        &context,
+        &actor,
+        "SOL",
+        Side::Ask,
+        500,
+        500,
+        None,
+        OrderFlags::ReduceOnly,
+    );
+    context.send_instructions(budget(partial), &actor.seed, "owner manually trims SOL");
+    let partial_position = position_sample(&context, &actor);
+    assert_eq!(partial_position["sol"]["lots"], SOL_OPEN - 500);
+    assert_eq!(
+        partial_position["sol"]["generation"],
+        armed_position["sol"]["generation"]
+    );
+    assert_eq!(
+        partial_position["globalPositionSequence"],
+        armed_position["globalPositionSequence"]
+    );
+    rotate_to(&mut context, &actor, policy_key(&actor));
+    let stale = mandate(
+        &context,
+        &actor,
+        payer,
+        Mandate::Execute {
+            expected_revision: 1,
+        },
+    );
+    let failure = context
+        .try_send_instructions_with_metadata(budget(stale), keeper_seed)
+        .unwrap_err();
+    assert_eq!(
+        failure.err,
+        TransactionError::InstructionError(
+            1,
+            InstructionError::Custom(Rejection::PositionChanged as u32)
+        )
+    );
+    context.svm = unmodified;
     let close = native_order(
         &context,
         &actor,
@@ -642,6 +742,12 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         OrderFlags::ReduceOnly,
     );
     context.send_instructions(budget(close), &actor.seed, "owner fully closes SOL");
+    let flat = position_sample(&context, &actor);
+    assert!(flat["sol"].is_null());
+    assert_ne!(
+        flat["globalPositionSequence"],
+        armed_position["globalPositionSequence"]
+    );
     let levels = context
         .fixture
         .setup_transactions
@@ -669,6 +775,33 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         budget(reopen),
         &actor.seed,
         "owner reopens identical SOL size",
+    );
+    let reopened = position_sample(&context, &actor);
+    for field in ["traderSequence", "traderSequenceSlot"] {
+        assert_eq!(armed_position[field], reopened[field], "{field}");
+    }
+    for field in ["lots", "virtualQuote"] {
+        assert_eq!(
+            armed_position["sol"][field], reopened["sol"][field],
+            "{field}"
+        );
+    }
+    assert_ne!(
+        armed_position["sol"]["generation"],
+        reopened["sol"]["generation"]
+    );
+    assert_ne!(
+        flat["globalPositionSequence"],
+        reopened["globalPositionSequence"]
+    );
+    println!(
+        "witness lifecycle {}",
+        json!({
+            "armed": armed_position,
+            "partial": partial_position,
+            "flat": flat,
+            "reopened": reopened,
+        })
     );
     assert!(
         book_trades(&context).0 - previously_armed.witness.sol_trade_sequence >= 2,
@@ -698,6 +831,99 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         failure.meta.logs.join("\n")
     );
     assert_eq!(paired, snapshot(&context, &actor, &maker));
+
+    context.svm = shared.clone();
+    arm(&mut context, &actor, floor, gain);
+    let before_activity = position_sample(&context, &actor);
+    let mut first_refusal = None;
+    for lots in 1..=8 {
+        let competing_order = native_order(
+            &context,
+            &drifter,
+            "SOL",
+            if lots % 2 == 0 { Side::Bid } else { Side::Ask },
+            lots,
+            lots,
+            None,
+            OrderFlags::None,
+        );
+        let before_trade = book_trades(&context).0;
+        context.send_instructions(
+            budget(competing_order),
+            &drifter.seed,
+            "unrelated SOL trade",
+        );
+        assert_eq!(book_trades(&context).0 - before_trade, 1);
+        let control = context.svm.clone();
+        let attempt = mandate(
+            &context,
+            &actor,
+            payer,
+            Mandate::Execute {
+                expected_revision: 1,
+            },
+        );
+        match context.try_send_instructions_with_metadata(budget(attempt), keeper_seed) {
+            Ok(_) => assert!(first_refusal.is_none()),
+            Err(failure) => {
+                assert_eq!(
+                    failure.err,
+                    TransactionError::InstructionError(
+                        1,
+                        InstructionError::Custom(Rejection::PositionChanged as u32)
+                    ),
+                    "{}",
+                    failure.meta.logs.join("\n")
+                );
+                first_refusal.get_or_insert(lots);
+            }
+        }
+        context.svm = control;
+    }
+    let after_activity = position_sample(&context, &actor);
+    for field in [
+        "traderSequence",
+        "globalPositionSequence",
+        "collateral",
+        "sol",
+    ] {
+        assert_eq!(before_activity[field], after_activity[field], "{field}");
+    }
+    assert_eq!(first_refusal, Some(2));
+    let stress_pre = margin(&mut context, &actor);
+    rotate_to(&mut context, &actor, key(&actor.pubkey));
+    let stress_bot = native_order(
+        &context,
+        &actor,
+        "SOL",
+        Side::Ask,
+        TRIM_CAP + 1000,
+        MIN_FILL,
+        Some(floor),
+        OrderFlags::ReduceOnly,
+    );
+    context.send_instructions(
+        budget(stress_bot),
+        &actor.seed,
+        "native control on active book",
+    );
+    let stress_gain = cushion(margin(&mut context, &actor)) - cushion(stress_pre);
+    let stress_fill = SOL_OPEN
+        - position_sample(&context, &actor)["sol"]["lots"]
+            .as_u64()
+            .unwrap();
+    assert!(stress_fill >= MIN_FILL && stress_gain >= i64::try_from(gain).unwrap());
+    println!(
+        "witness active market {}",
+        json!({
+            "unrelatedTrades": 8,
+            "firstRefusal": first_refusal,
+            "nativeFillLots": stress_fill,
+            "nativeCushionGain": stress_gain,
+            "before": before_activity,
+            "after": after_activity,
+        })
+    );
 
     let workbench = shared.clone();
     context.svm = shared;
