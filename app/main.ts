@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import { PublicKey, type Connection, type VersionedTransaction } from '@solana/web3.js';
-import { buildTransaction, disarmInstruction, errorLabel, mandateInstruction, network, parseLimits, parseVenue, stageFor, type Limits, type Venue } from '../shared/mandate';
-import { readMandate, readRisk } from '../shared/observe';
+import { approvalFile, readApproval } from '../shared/approval';
+import { approvedExecutionInstruction, availableLots, buildTransaction, disarmInstruction, errorLabel, mandateInstruction, network, parseLimits, parseVenue, stageFor, type Limits, type Venue } from '../shared/mandate';
+import { readMandate, readMarketSequence, readRisk } from '../shared/observe';
 import './style.css';
 
 type Wallet = { connect(): Promise<{ publicKey: PublicKey }>; signTransaction(transaction: VersionedTransaction): Promise<VersionedTransaction> };
@@ -13,10 +14,13 @@ const revoke = element<HTMLButtonElement>('revoke');
 const signArm = element<HTMLButtonElement>('arm');
 const reviewPanel = element('review-panel');
 const notice = element('notice');
+const approvalForm = element<HTMLFormElement>('approval-form');
+const keeperResult = element('keeper-result');
 const rpc = { connection: null as Connection | null, trader: null as PublicKey | null, venue: null as Venue | null };
 let observed: Awaited<ReturnType<typeof readMandate>> | null = null;
 let risk: Awaited<ReturnType<typeof readRisk>> | null = null;
 let reviewed: Limits | null = null;
+let approval: { plan: Awaited<ReturnType<typeof buildTransaction>>; sequence: bigint; revision: bigint; owner: PublicKey } | null = null;
 let busy = false;
 let reading = false;
 let connectionRevision = 0;
@@ -38,6 +42,10 @@ function watchState() {
   review.disabled = busy || !risk || !observed || Boolean(observed.policy && observed.policy.status !== 'Revoked');
   revoke.disabled = busy || !observed?.policy || observed.policy.status === 'Revoked';
   signArm.disabled = busy || !risk || !reviewed;
+  const canCheck = !busy && !!risk && !!observed?.delegated && (observed.policy?.status === 'Armed' || observed.policy?.status === 'Reserved');
+  element<HTMLButtonElement>('check-keeper').disabled = !canCheck;
+  element<HTMLButtonElement>('preview-approval').disabled = !canCheck;
+  element<HTMLButtonElement>('sign-approval').disabled = !canCheck || !approval;
 }
 
 function render() {
@@ -45,7 +53,15 @@ function render() {
   const margin = risk?.margin;
   const stage = policy && risk ? stageFor(policy, risk.margin, BigInt(risk.healthSlot)) : null;
   const stale = observed && risk && Math.max(observed.slot, risk.healthSlot, risk.quoteSlot) - Number(risk.markSlot) > 32;
-  const status = !observed ? 'Not inspected' : !policy ? 'No mandate' : policy.status === 'Revoked' || policy.status === 'Consumed' ? policy.status : BigInt(observed.slot) >= policy.limit.expirySlot ? 'Expired' : !observed.delegated ? 'Awaiting delegation / delegate rotated' : !risk ? 'Risk view unavailable' : stale ? 'Watcher stale' : stage === 'Shallow' || stage === 'Deep' ? `${stage} band · eligible` : stage;
+  let status = !observed ? 'Not inspected' : !policy ? 'No mandate' : policy.status === 'Revoked' || policy.status === 'Consumed' ? policy.status : BigInt(observed.slot) >= policy.limit.expirySlot ? 'Expired' : !observed.delegated ? 'Awaiting delegation / delegate rotated' : !risk ? 'Risk view unavailable' : stale ? 'Watcher stale' : stage;
+  if (policy && risk && (status === 'Shallow' || status === 'Deep')) {
+    const sequence = policy.witness.solTradeSequence;
+    status = availableLots(policy, status) < policy.limit.minLots ? 'Position too small for this band'
+      : risk.bid === null || risk.bid < policy.limit.floorTicks ? 'Bid below signed floor'
+      : risk.tradeSequence < sequence ? 'Market sequence moved backwards'
+      : risk.tradeSequence > sequence + 1n ? 'Outside unattended window · owner approval required'
+      : `${status} band · simulation required`;
+  }
   element('status').textContent = status;
   element('observed').textContent = !observed ? 'Inspect confirmed policy state and Hawkeye margin.' : `Confirmed state slot ${observed.slot} · ${risk ? `margin slot ${risk.healthSlot} · quote slot ${risk.quoteSlot} · mark updated ${risk.markSlot}.` : 'Hawkeye risk view unavailable.'}`;
   element('deep-band').textContent = `< ${pct(policy?.limit.deepBps ?? 11500)}`;
@@ -64,6 +80,7 @@ function render() {
 }
 
 function clearReview() { reviewed = null; reviewPanel.hidden = true; watchState(); }
+function clearApproval() { approval = null; element('approval-panel').hidden = true; watchState(); }
 async function act(work: () => Promise<void>) {
   if (busy) return;
   busy = true;
@@ -78,6 +95,7 @@ async function refreshRisk(connection: Connection, venue: Venue, snapshot: NonNu
   if (revision !== connectionRevision || observed !== snapshot || busy) return;
   risk = view.value;
   if (!risk) clearReview();
+  if (!risk || (approval && risk.tradeSequence !== approval.sequence)) clearApproval();
   if (announce) notice.textContent = risk ? 'Local state inspected. Review or revoke using the trader’s local wallet.' : `Risk view unavailable. Existing mandates can still be revoked. ${view.reason}`;
   render();
 }
@@ -90,6 +108,8 @@ connectionForm.addEventListener('input', () => {
   observed = null;
   risk = null;
   clearReview();
+  clearApproval();
+  keeperResult.textContent = '';
   render();
 });
 connectionForm.addEventListener('submit', (event) => {
@@ -105,6 +125,8 @@ connectionForm.addEventListener('submit', (event) => {
     observed = null;
     risk = null;
     clearReview();
+    clearApproval();
+    keeperResult.textContent = '';
     notice.textContent = 'Reading the local trader and mandate…';
     try {
       const next = await readMandate(connection, trader);
@@ -182,6 +204,7 @@ async function ownerWrite(tag: 0 | 2) {
   if (context !== connectionRevision) return;
   observed = after;
   clearReview();
+  clearApproval();
   render();
   notice.textContent = tag === 0 && !observed.delegated ? 'Policy exists, but native delegation is not confirmed.' : `${tag === 0 ? 'Arm' : 'Revoke'} confirmed on local RPC: ${signature}`;
 }
@@ -189,6 +212,74 @@ async function ownerWrite(tag: 0 | 2) {
 element('cancel').addEventListener('click', clearReview);
 signArm.addEventListener('click', () => void act(() => ownerWrite(0)));
 revoke.addEventListener('click', () => void act(() => ownerWrite(2)));
+
+async function checkKeeper(withApproval: boolean) {
+  clearApproval();
+  const { connection, venue } = rpc;
+  const snapshot = observed;
+  const view = risk;
+  const context = connectionRevision;
+  const keeperInput = String(new FormData(approvalForm).get('keeper'));
+  keeperResult.textContent = '';
+  if (!connection || !venue || !snapshot?.policy || !view) throw new Error('Inspect an active local mandate first.');
+  const keeper = new PublicKey(keeperInput);
+  if (keeper.equals(snapshot.owner) || keeper.equals(snapshot.delegate)) throw new Error('Use a separate keeper payer.');
+  const { revision, limit } = snapshot.policy;
+  const market = await readMarketSequence(connection, venue, Math.max(snapshot.slot, view.marketSlot, view.healthSlot, view.quoteSlot));
+  const instruction = withApproval ? approvedExecutionInstruction(keeper, snapshot.owner, venue, revision, market.tradeSequence) : mandateInstruction(keeper, venue, 1, revision);
+  const plan = await buildTransaction(connection, keeper, instruction, market.slot);
+  if (context !== connectionRevision || keeperInput !== new FormData(approvalForm).get('keeper')) return;
+  if (plan.simulation.value.err) {
+    keeperResult.textContent = `Simulation refused; no transaction sent: ${errorLabel(plan.simulation.value.err)}.`;
+    return;
+  }
+  keeperResult.textContent = `Simulation passed at slot ${plan.simulation.context.slot}. Nothing was submitted.`;
+  if (!withApproval) return;
+  approval = { plan, sequence: market.tradeSequence, revision, owner: snapshot.owner };
+  facts(element('approval-facts'), [
+    ['Trader / SOL market', `${venue.trader} / ${venue.book}`], ['Keeper fee payer', keeper.toBase58()],
+    ['Mandate revision', revision], ['Approved SOL trade sequence', market.tradeSequence], ['Mandate expiry slot', limit.expirySlot],
+    ['SOL sell IOC', `Floor ${limit.floorTicks} ticks · minimum ${limit.minLots} lots · reduce-only`],
+    ['Used / total size', `${snapshot.policy.usedLots} / ${limit.totalLots} base lots`],
+    ['Used / total collateral debit', `${snapshot.policy.usedLoss} / ${limit.totalLoss} quote lots`],
+    ['Minimum cushion gain', `${limit.minGain} quote lots; ratio must improve`],
+  ]);
+  element('approval-panel').hidden = false;
+}
+
+approvalForm.addEventListener('input', () => { clearApproval(); keeperResult.textContent = ''; });
+approvalForm.addEventListener('submit', (event) => { event.preventDefault(); void act(() => checkKeeper(true)); });
+element('check-keeper').addEventListener('click', () => void act(() => checkKeeper(false)));
+element('sign-approval').addEventListener('click', () => void act(async () => {
+  const draft = approval;
+  const { connection, venue } = rpc;
+  if (!draft || !connection || !venue) throw new Error('Preview a fresh approval first.');
+  const wallet = (window as typeof window & { solana?: Wallet }).solana;
+  if (!wallet) throw new Error('Use the trader’s dedicated local owner wallet.');
+  if (!new PublicKey((await wallet.connect()).publicKey.toString()).equals(draft.owner)) throw new Error('The selected wallet is not the Phoenix trader owner.');
+  const current = await readMandate(connection, venue.trader);
+  const market = await readMarketSequence(connection, venue, current.slot);
+  const blockhash = draft.plan.block.blockhash;
+  if (current.policy?.revision !== draft.revision || !current.delegated || market.tradeSequence !== draft.sequence || !(await connection.isBlockhashValid(blockhash, { commitment: 'confirmed', minContextSlot: market.slot })).value) {
+    clearApproval(); throw new Error('Approval expired or local state changed. Preview again.');
+  }
+  const simulation = await connection.simulateTransaction(draft.plan.transaction, { sigVerify: false, commitment: 'confirmed', minContextSlot: market.slot });
+  if (simulation.value.err) { clearApproval(); throw new Error(`Approval refused: ${errorLabel(simulation.value.err)}`); }
+  if (approval !== draft) throw new Error('Approval review cleared. Nothing was signed.');
+  const message = draft.plan.transaction.message.serialize();
+  const signed = await wallet.signTransaction(draft.plan.transaction);
+  if (approval !== draft) throw new Error('Approval review cleared. No file was downloaded.');
+  const file = approvalFile(signed, message);
+  readApproval(file, draft.plan.message.staticAccountKeys[0], draft.owner, venue, draft.revision, draft.sequence);
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([file], { type: 'application/json' }));
+  link.href = url;
+  link.download = 'lossle-approval.json';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  clearApproval();
+  keeperResult.textContent = 'Owner approval downloaded. Give the file to the keeper; nothing was submitted.';
+}));
 
 window.setInterval(async () => {
   const { connection, trader, venue } = rpc;
@@ -201,6 +292,7 @@ window.setInterval(async () => {
     if (next.policy?.revision !== observed?.policy?.revision || !observed?.delegate.equals(next.delegate)) {
       risk = null;
       clearReview();
+      clearApproval();
     }
     observed = next;
     render();
@@ -209,6 +301,7 @@ window.setInterval(async () => {
     if (revision === connectionRevision && !busy) {
       risk = null;
       clearReview();
+      clearApproval();
       render();
       element('status').textContent = 'Watcher stale / offline';
     }

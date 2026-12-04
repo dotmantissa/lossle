@@ -107,6 +107,12 @@ export function stageFor(policy: Policy, margin: Margin, slot: bigint) {
   return 'Shallow';
 }
 
+export function availableLots(policy: Policy, stage: 'Shallow' | 'Deep') {
+  const positionCap = policy.witness.solLots - 1n - (stage === 'Shallow' ? policy.limit.minLots : 0n);
+  const budget = stage === 'Shallow' ? policy.limit.shallowLots : policy.limit.totalLots - policy.usedLots;
+  return positionCap < 0n ? 0n : positionCap < budget ? positionCap : budget;
+}
+
 export function mandateInstruction(actor: PublicKey, venue: Venue, tag: 0 | 1 | 2, revision: bigint, detail?: Limits | PublicKey) {
   if (tag === 2) {
     if (!(detail instanceof PublicKey)) throw new Error('Missing previous position delegate');
@@ -143,13 +149,18 @@ export function approvedExecutionInstruction(keeper: PublicKey, owner: PublicKey
   return instruction;
 }
 
-export async function buildTransaction(connection: Connection, payer: PublicKey, instruction: TransactionInstruction, minContextSlot?: number) {
-  const block = await connection.getLatestBlockhash('confirmed');
-  const message = new TransactionMessage({ payerKey: payer, recentBlockhash: block.blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_100_000 }), instruction] }).compileToLegacyMessage();
+export function transactionFor(payer: PublicKey, instruction: TransactionInstruction, blockhash: string) {
+  const message = new TransactionMessage({ payerKey: payer, recentBlockhash: blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_100_000 }), instruction] }).compileToLegacyMessage();
   const transaction = new VersionedTransaction(message);
   if (transaction.serialize().length > 1232) throw new Error('Transaction exceeds wire limit');
+  return transaction;
+}
+
+export async function buildTransaction(connection: Connection, payer: PublicKey, instruction: TransactionInstruction, minContextSlot?: number) {
+  const block = await connection.getLatestBlockhash({ commitment: 'confirmed', minContextSlot });
+  const transaction = transactionFor(payer, instruction, block.blockhash);
   const simulation = await connection.simulateTransaction(transaction, { commitment: 'confirmed', sigVerify: false, minContextSlot });
-  return { block, message, transaction, simulation };
+  return { block, message: transaction.message, transaction, simulation };
 }
 
 export function base58(bytes: Uint8Array) {

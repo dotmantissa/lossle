@@ -24,8 +24,8 @@ export async function readMandate(connection: Connection, traderKey: PublicKey) 
   return { address, trader: traderKey, policy, owner, delegate, delegated: delegate.equals(address), slot: context.slot };
 }
 
-export async function readMarketSequence(connection: Connection, venue: Venue) {
-  const { context, value } = await connection.getAccountInfoAndContext(venue.book, 'confirmed');
+export async function readMarketSequence(connection: Connection, venue: Venue, minContextSlot?: number) {
+  const { context, value } = await connection.getAccountInfoAndContext(venue.book, { commitment: 'confirmed', minContextSlot });
   if (!value?.owner.equals(PHOENIX)) throw new Error('Canonical Phoenix book unavailable');
   const { tradeSequenceNumber } = decodeOrderbookHeader(value.data);
   return { tradeSequence: tradeSequenceNumber.sequenceNumber, slot: context.slot };
@@ -43,10 +43,10 @@ export async function readRisk(connection: Connection, venue: Venue, current: Aw
     if (!payload || payload.programId !== HAWKEYE.toBase58() || payload.data[1] !== 'base64') throw new Error('Unverified Hawkeye return data');
     return { slot: simulation.context.slot, decoded: decodeHawkeyeReturnData(Buffer.from(payload.data[0], 'base64')) };
   };
-  const [health, quote] = await Promise.all([read(marginIx), read(bboIx)]);
+  const [health, quote, market] = await Promise.all([read(marginIx), read(bboIx), readMarketSequence(connection, venue, current.slot)]);
   if (health.decoded.kind !== 'view_margin' || quote.decoded.kind !== 'view_bbo') throw new Error('Unexpected Hawkeye response type');
   return {
-    healthSlot: health.slot, quoteSlot: quote.slot, markSlot: quote.decoded.markPriceLastUpdatedSlot,
+    healthSlot: health.slot, quoteSlot: quote.slot, marketSlot: market.slot, tradeSequence: market.tradeSequence, markSlot: quote.decoded.markPriceLastUpdatedSlot,
     bid: quote.decoded.bestBidTicks, positions: health.decoded.positionCount,
     margin: { equity: health.decoded.effectiveCollateralQuoteLots, maintenance: health.decoded.maintenanceMarginQuoteLots, liquidatable: health.decoded.isLiquidatable },
   };

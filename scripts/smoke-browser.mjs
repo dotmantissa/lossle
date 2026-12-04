@@ -12,6 +12,8 @@ assert.equal(owner.publicKey.toBase58(), config.owner);
 assert.equal(config.rpc, 'http://127.0.0.1:8899');
 const program = new PublicKey('6K5U3cntSSS6Sy8un494YswRg7AzuG1J747JUuwFoHss');
 const hawkeye = new PublicKey('RiSeVw3ZjNfsaXPRb4mgaqYaEEt41pNNJoDvVh7pgQj');
+const testApproval = process.env.LOSSLE_APPROVAL_SMOKE === '1';
+const keeper = testApproval ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(await readFile(config.keeperKeypair, 'utf8')))).publicKey : null;
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 const browser = await chromium.launch();
 const context = await browser.newContext({
@@ -23,10 +25,9 @@ const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 await page.exposeFunction('signFixtureMandate', (bytes) => {
   const tx = VersionedTransaction.deserialize(Uint8Array.from(bytes));
-  assert.ok(tx.message.staticAccountKeys[0].equals(owner.publicKey));
   const action = tx.message.compiledInstructions.at(-1);
   assert.ok(tx.message.staticAccountKeys[action.programIdIndex].equals(program));
-  assert.ok([0, 2].includes(action.data[0]));
+  assert.ok(action.data[0] === 3 && keeper ? tx.message.staticAccountKeys[0].equals(keeper) : [0, 2].includes(action.data[0]) && tx.message.staticAccountKeys[0].equals(owner.publicKey));
   tx.sign([owner]);
   return Array.from(tx.serialize());
 });
@@ -55,8 +56,18 @@ try {
   const cli = async (...flags) => (await promisify(execFile)('npm', ['run', 'keeper', '--', resolve(root, 'keeper.json'), ...flags], { timeout: 22_000 })).stdout;
   const preflight = await cli('--once');
   assert.match(preflight, /Simulation passed; no send/);
-  const submitted = await cli('--once', '--send-local');
-  assert.match(submitted, /Submitted; not confirmed/);
+  if (keeper) {
+    await page.getByLabel('Keeper public key').fill(keeper.toBase58());
+    await page.getByRole('button', { name: 'Preview owner approval' }).click();
+    await page.getByText('Approved SOL trade sequence', { exact: true }).waitFor();
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Sign and download approval' }).click();
+    const file = resolve(root, 'test-approval.json');
+    await (await downloading).saveAs(file);
+    assert.match(await cli('--submit-approved', file), /Approved execution confirmed/);
+  } else {
+    assert.match(await cli('--once', '--send-local'), /Submitted; not confirmed/);
+  }
   await page.locator('#status').getByText('Consumed', { exact: true }).waitFor();
   assert.match(await page.locator('#receipt').innerText(), /4000 lots/);
   if (video) await page.waitForTimeout(1600);
@@ -82,7 +93,7 @@ try {
   await page.getByRole('heading', { name: 'Thin book: native match rolled back' }).waitFor();
   assert.deepEqual(errors, []);
   if (video) await page.waitForTimeout(3300);
-  console.log('Local browser arm, keeper simulation and landed fill, owner revoke, and evidence view verified.');
+  console.log(`Local browser arm, ${keeper ? 'approved handoff' : 'keeper submission'}, landed fill, owner revoke without Hawkeye, and evidence view verified.`);
 } catch (error) {
   console.error(await page.locator('#notice').textContent(), await page.locator('#status').textContent(), errors);
   throw error;

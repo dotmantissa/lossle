@@ -53,3 +53,9 @@ The default native build, browser workbench, and keeper remain local. The checke
 On the local native program, a trader can approve a single keeper attempt after the unattended trade window has elapsed. Read the policy with `readMandate(connection, trader)` and the current SOL trade sequence with `readMarketSequence(connection, venue)` from [`shared/observe.ts`](shared/observe.ts). Preview `approvedExecutionInstruction(keeper, owner, venue, policy.revision, tradeSequence)` from [`shared/mandate.ts`](shared/mandate.ts), then have **both** parties sign the exact same transaction with the keeper as fee payer. If the sequence changes before execution, obtain a new quote and signature rather than retrying the old approval.
 
 Opcode `3` encodes the expected revision and approved SOL trade sequence as two little-endian `u64`s. It takes the normal execute accounts and appends the policy owner as a read-only signer. Only the trade-window checkpoint is refreshed for that attempt; the existing exposure checks, limits, expiry, position delegate and cumulative use still apply. A failed settlement rolls back all writes. This path is not part of the immutable synthetic devnet program or the unattended keeper.
+
+Alternatively, sign and download the versioned approval file in the local workbench and give it to the separate keeper. The keeper verifies the exact message and owner signature, checks the current sequence, simulates, checks its fee allowance, signs and sends one transaction, and waits for confirmation:
+
+```sh
+npm run keeper -- <fixture-dir>/keeper.json --submit-approved lossle-approval.json
+```

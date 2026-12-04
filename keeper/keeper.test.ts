@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CONFIG, HAWKEYE, LOG, LOSSLE, PHOENIX, POLICY_SIZE, approvedExecutionInstruction, base58, decodePolicy, encode, mandateInstruction, network, parseLimits, stageFor } from '../shared/mandate';
+import { Keypair } from '@solana/web3.js';
+import { approvalFile, readApproval } from '../shared/approval';
+import { CONFIG, HAWKEYE, LOG, LOSSLE, PHOENIX, POLICY_SIZE, approvedExecutionInstruction, availableLots, base58, decodePolicy, encode, mandateInstruction, network, parseLimits, stageFor, transactionFor } from '../shared/mandate';
 
 const example = { expirySlot: '100', deepBps: '11500', triggerBps: '13000', shallowLots: '125', totalLots: '250', shallowLoss: '250', totalLoss: '500', floorTicks: '6540', minLots: '100', minGain: '1000' };
 
@@ -22,6 +24,23 @@ test('codec matches Borsh layout and rejects incomplete data', () => {
   assert.equal(stageFor(policy, margin(11_500n), 10n), 'Shallow');
   assert.equal(stageFor(policy, margin(13_000n), 10n), 'Above trigger');
   assert.equal(stageFor(policy, margin(11_500n), 100n), 'Expired');
+  assert.equal(availableLots({ ...policy, witness: { ...policy.witness, solLots: 225n } }, 'Shallow'), 124n);
+});
+
+test('approval only accepts the reviewed message and valid owner signature', () => {
+  const owner = Keypair.generate();
+  const keeper = Keypair.generate();
+  const venue = { trader: HAWKEYE, assets: LOG, book: CONFIG, spline: PHOENIX, index: LOSSLE, active: LOG };
+  const request = transactionFor(keeper.publicKey, approvedExecutionInstruction(keeper.publicKey, owner.publicKey, venue, 2n, 10n), CONFIG.toBase58());
+  const message = request.message.serialize();
+  const verify = (file: string, sequence = 10n) => readApproval(file, keeper.publicKey, owner.publicKey, venue, 2n, sequence);
+  assert.throws(() => verify(approvalFile(request, message)), /valid owner signature/);
+  request.sign([owner]);
+  assert.deepEqual(verify(approvalFile(request, message)).signatures[1], request.signatures[1]);
+  assert.throws(() => verify(approvalFile(request, message), 11n), /does not match/);
+  assert.throws(() => approvalFile(request, new Uint8Array(message.length)), /Wallet changed/);
+  request.sign([keeper]);
+  assert.throws(() => verify(approvalFile(request, message)), /no keeper signature/);
 });
 
 test('mandates cannot spend the reserve or send to public RPC', () => {
