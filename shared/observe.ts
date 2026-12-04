@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer';
 import { Connection, PublicKey, TransactionInstruction } from '@solana/web3.js';
-import { buildHawkeyeViewBboIx, buildHawkeyeViewMarginIx, decodeHawkeyeReturnData, decodeTrader } from '@ellipsis-labs/rise';
+import { buildHawkeyeViewBboIx, buildHawkeyeViewMarginIx, decodeHawkeyeReturnData, decodeOrderbookHeader, decodeTrader } from '@ellipsis-labs/rise';
 import { buildTransaction, CONFIG, decodePolicy, derivePolicy, errorLabel, HAWKEYE, LOSSLE, PHOENIX, type Venue } from './mandate';
 
 type View = ReturnType<typeof buildHawkeyeViewMarginIx>;
@@ -22,6 +22,13 @@ export async function readMandate(connection: Connection, venue: Venue) {
   const owner = new PublicKey(native.authority);
   const delegate = new PublicKey(native.positionAuthority);
   return { address, policy, owner, delegate, delegated: delegate.equals(address), slot: context.slot };
+}
+
+export async function readMarketSequence(connection: Connection, venue: Venue) {
+  const { context, value } = await connection.getAccountInfoAndContext(venue.book, 'confirmed');
+  if (!value?.owner.equals(PHOENIX)) throw new Error('Canonical Phoenix book unavailable');
+  const { tradeSequenceNumber } = decodeOrderbookHeader(value.data);
+  return { tradeSequence: tradeSequenceNumber.sequenceNumber, slot: context.slot };
 }
 
 export async function observe(connection: Connection, venue: Venue, feePayer?: PublicKey) {

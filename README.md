@@ -31,6 +31,8 @@ npm run keeper -- <fixture-dir>/keeper.json --send-local
 
 The keeper simulates by default. It refuses non-loopback RPC, stale marks, an unsupported payer, or failed simulation, and caps fees at 100,000 lamports per run. A landed failure can still charge the keeper. The validator snapshot does not continuously update its oracle; after 32 slots the keeper intentionally refuses it. Restart from a fresh fixture for a timed local workflow. The LiteSVM proof is deterministic and independent of this window.
 
+For a trade that has outlived the unattended window, Lossle also supports a [fresh two-signature approval](INTEGRATION.md#owner-approved-native-execution). It does not rearm the mandate, reset its limits, or enable unattended trading on mainnet.
+
 ## Scope and trust
 
 - One fixture-shaped Phoenix cross account: long SOL and BTC, quote collateral, no conditional/legacy stops, resting orders, splines or additional exposure, and one arena per Phoenix index/buffer. The on-chain accounts and Hawkeye return data are checked; clients cannot supply order payloads.
@@ -41,4 +43,4 @@ The keeper simulates by default. It refuses non-loopback RPC, stale marks, an un
 
 ## Credits
 
-Ellipsis Labs’ Phoenix Eternal matches trades, Hawkeye computes risk, and the pinned Rise SDK provides the account decoders, CPI and native fixture. Lossle adds the signed mandate, position guard, outcome rollback, independent keeper, and review and evidence workbench. See [`LOSSLE_IMPLEMENTATION_PLAN.md`](LOSSLE_IMPLEMENTATION_PLAN.md) for the original plan.
+Ellipsis Labs’ Phoenix Eternal matches trades, Hawkeye computes risk, and the pinned Rise SDK provides the account decoders, CPI and native fixture. Lossle adds the signed mandate, position guard, outcome rollback, independent keeper, and [review workbench](docs/workbench.md).

@@ -1,4 +1,14 @@
 {
+  "activeMarket": {
+    "approvedComputeUnits": 123438,
+    "approvedCushionGain": 146817372,
+    "approvedFillLots": 3984,
+    "approvedWireBytes": 753,
+    "firstRefusal": 2,
+    "nativeCushionGain": 146817372,
+    "nativeFillLots": 3984,
+    "unrelatedTrades": 8
+  },
   "authority": {
     "markOnlyChangesKeepMandateValid": true,
     "nativeRotationStopsExecution": true,
@@ -22,7 +32,7 @@
     "botCompute": 45226,
     "confirmedFill": false,
     "keeperFeeLamports": 5000,
-    "lossleCompute": 122269,
+    "lossleCompute": 122280,
     "matchSequenceIncrease": 1,
     "matchedCpiReturned": true,
     "reason": "Cushion",
@@ -51,7 +61,7 @@
     "cushionGain": 147407000,
     "equityAfter": 303862750,
     "keeperFeeLamports": 5000,
-    "lossleCompute": 123395,
+    "lossleCompute": 123406,
     "lots": 4000,
     "maintenanceAfter": 118825000,
     "nativeTakerFeeQuoteLots": 2093000,

@@ -192,6 +192,9 @@ fn mandate(
                 .map(|address| AccountMeta::new(address, false)),
         );
     }
+    if matches!(instruction, Mandate::ExecuteApproved { .. }) {
+        accounts.push(AccountMeta::new_readonly(key(&actor.pubkey), true));
+    }
     Instruction {
         program_id: PROGRAM,
         accounts,
@@ -618,6 +621,27 @@ fn native_tie_depth_drift_rollback_and_revoke() {
             .any(|entry| entry.contains("lossle: native IOC returned"))
     );
     assert_eq!(before, after);
+    let approve_thin = mandate(
+        &context,
+        &actor,
+        payer,
+        Mandate::ExecuteApproved {
+            expected_revision: 1,
+            approved_trade_sequence: book_trades(&context).0,
+        },
+    );
+    let failed_approval = context
+        .try_send_instructions_with_metadata(budget(approve_thin), keeper_seed)
+        .expect_err("owner approval must not bypass the cushion floor");
+    assert_eq!(failed_approval.err, rollback.err);
+    assert!(
+        failed_approval
+            .meta
+            .logs
+            .iter()
+            .any(|entry| entry.contains("lossle: native IOC returned"))
+    );
+    assert_eq!(before, snapshot(&context, &actor, &maker));
     let rollback_hashes = before;
 
     context.svm = armed.clone();
@@ -831,6 +855,20 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         failure.meta.logs.join("\n")
     );
     assert_eq!(paired, snapshot(&context, &actor, &maker));
+    let approve_reopen = mandate(
+        &context,
+        &actor,
+        payer,
+        Mandate::ExecuteApproved {
+            expected_revision: 1,
+            approved_trade_sequence: book_trades(&context).0,
+        },
+    );
+    let fresh_approval = context
+        .try_send_instructions_with_metadata(budget(approve_reopen), keeper_seed)
+        .unwrap_err();
+    assert_eq!(fresh_approval.err, failure.err);
+    assert_eq!(paired, snapshot(&context, &actor, &maker));
 
     context.svm = shared.clone();
     arm(&mut context, &actor, floor, gain);
@@ -891,6 +929,62 @@ fn native_tie_depth_drift_rollback_and_revoke() {
     }
     assert_eq!(first_refusal, Some(2));
     let stress_pre = margin(&mut context, &actor);
+    let snapshot_with_activity = context.svm.clone();
+    let approved_sequence = book_trades(&context).0;
+    let approval = |context: &SdkLocalnetContext, sequence| {
+        mandate(
+            context,
+            &actor,
+            payer,
+            Mandate::ExecuteApproved {
+                expected_revision: 1,
+                approved_trade_sequence: sequence,
+            },
+        )
+    };
+    let mut unsigned = approval(&context, approved_sequence);
+    unsigned.accounts.last_mut().unwrap().is_signer = false;
+    let mut wrong_owner = approval(&context, approved_sequence);
+    wrong_owner.accounts.last_mut().unwrap().pubkey = key(&drifter.pubkey);
+    for (attempt, reason) in [
+        (unsigned, Rejection::Authority),
+        (wrong_owner, Rejection::Authority),
+        (
+            approval(&context, approved_sequence - 1),
+            Rejection::PositionChanged,
+        ),
+    ] {
+        let before = snapshot(&context, &actor, &maker);
+        let failure = context
+            .try_send_instructions_with_metadata(budget(attempt), keeper_seed)
+            .unwrap_err();
+        assert_eq!(
+            failure.err,
+            TransactionError::InstructionError(1, InstructionError::Custom(reason as u32))
+        );
+        assert_eq!(before, snapshot(&context, &actor, &maker));
+    }
+    let approved = budget(approval(&context, approved_sequence));
+    let approved_wire = wire(&approved, payer);
+    assert!(approved_wire <= WIRE_LIMIT);
+    let approved_meta = context.send_instructions_with_metadata(
+        approved,
+        keeper_seed,
+        "owner-approved trim after eight unrelated matches",
+    );
+    let approved_policy = policy(&context, &actor);
+    assert_eq!(approved_policy.limits, limits(floor, gain));
+    assert_eq!(approved_policy.revision, 1);
+    assert_eq!(approved_policy.status, Status::Consumed);
+    assert_eq!(
+        approved_policy.used_lots,
+        approved_policy.last_fill.filled_lots
+    );
+    assert_eq!(
+        approved_policy.used_loss,
+        approved_policy.last_fill.charged_loss
+    );
+    context.svm = snapshot_with_activity;
     rotate_to(&mut context, &actor, key(&actor.pubkey));
     let stress_bot = native_order(
         &context,
@@ -913,16 +1007,24 @@ fn native_tie_depth_drift_rollback_and_revoke() {
             .as_u64()
             .unwrap();
     assert!(stress_fill >= MIN_FILL && stress_gain >= i64::try_from(gain).unwrap());
-    println!(
-        "witness active market {}",
-        json!({
+    assert_eq!(approved_policy.last_fill.filled_lots, stress_fill);
+    assert_eq!(
+        approved_policy.last_fill.cushion_gain,
+        u64::try_from(stress_gain).unwrap()
+    );
+    let active_market = json!({
             "unrelatedTrades": 8,
             "firstRefusal": first_refusal,
             "nativeFillLots": stress_fill,
             "nativeCushionGain": stress_gain,
-            "before": before_activity,
-            "after": after_activity,
-        })
+            "approvedFillLots": approved_policy.last_fill.filled_lots,
+            "approvedCushionGain": approved_policy.last_fill.cushion_gain,
+            "approvedComputeUnits": approved_meta.compute_units_consumed,
+            "approvedWireBytes": approved_wire,
+    });
+    println!(
+        "witness active market {}",
+        json!({ "outcome": active_market, "before": before_activity, "after": after_activity })
     );
 
     let workbench = shared.clone();
@@ -962,6 +1064,7 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         "tie": { "lots": confirmed.last_fill.filled_lots, "cushionGain": clean_gain, "slot": confirmed.last_fill.slot, "equityAfter": clean_margin.effective_collateral_quote_lots, "maintenanceAfter": clean_margin.maintenance_margin_quote_lots, "nativeTakerFeeQuoteLots": clean_fees - before_book.1, "policyLoss": confirmed.used_loss, "botCompute": clean_bot.compute_units_consumed, "lossleCompute": clean.compute_units_consumed, "keeperFeeLamports": clean_fee },
         "depthDrift": { "baselineCushionGain": drift_gain, "baselineEquityAfter": drift_margin.effective_collateral_quote_lots, "baselineMaintenanceAfter": drift_margin.maintenance_margin_quote_lots, "matchSequenceIncrease": drift_sequence - drift_book.0, "baselineTakerFeeQuoteLots": drift_fees - drift_book.1, "botCompute": drift_bot.compute_units_consumed, "lossleCompute": rollback.meta.compute_units_consumed, "keeperFeeLamports": failed_fee, "reason": "Cushion", "matchedCpiReturned": true, "confirmedFill": false, "beforeHashes": rollback_hashes, "rollbackHashesUnchanged": true },
         "authority": { "secondKeeperSucceeded": true, "ownerRevoked": true, "nativeRotationStopsExecution": true, "sameSizeReopenRejected": true, "markOnlyChangesKeepMandateValid": true },
+        "activeMarket": active_market,
         "reserve": { "shallowMinimumLots": reserved.used_lots, "lotsReservedForDeep": reserved.limits.total_lots - reserved.used_lots, "lossReservedForDeep": reserved.limits.total_loss - reserved.used_loss }
     });
     if let Some(path) = env::var_os("LOSSLE_EVIDENCE") {

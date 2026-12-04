@@ -126,6 +126,18 @@ export function mandateInstruction(actor: PublicKey, venue: Venue, tag: 0 | 1 | 
   return new TransactionInstruction({ programId: LOSSLE, keys, data: encode(tag, revision, tag === 0 ? detail as Limits : undefined) });
 }
 
+export function approvedExecutionInstruction(keeper: PublicKey, owner: PublicKey, venue: Venue, revision: bigint, approvedTradeSequence: bigint) {
+  if (keeper.equals(owner)) throw new Error('Use separate owner and keeper signers');
+  const instruction = mandateInstruction(keeper, venue, 1, revision);
+  const data = Buffer.alloc(17);
+  data[0] = 3;
+  data.writeBigUInt64LE(revision, 1);
+  data.writeBigUInt64LE(approvedTradeSequence, 9);
+  instruction.data = data;
+  instruction.keys.push({ pubkey: owner, isWritable: false, isSigner: true });
+  return instruction;
+}
+
 export async function buildTransaction(connection: Connection, payer: PublicKey, instruction: TransactionInstruction, minContextSlot?: number) {
   const block = await connection.getLatestBlockhash('confirmed');
   const message = new TransactionMessage({ payerKey: payer, recentBlockhash: block.blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_100_000 }), instruction] }).compileToLegacyMessage();

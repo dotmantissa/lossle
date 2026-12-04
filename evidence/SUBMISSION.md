@@ -1,13 +1,13 @@
 # Main-track submission brief
 
-**Lossle — signed limits for delegated Phoenix position trims.** A cross-margin perp trader can preauthorize a price-bounded, reduce-only partial trim without handing the keeper their trading key. Lossle keeps the result only when the actual maintenance cushion and ratio improve within the signed terms. It is not insurance or a guarantee of execution or liquidation avoidance.
+**Lossle — keep the partial fill only if it buys enough margin cushion.** A cross-margin Phoenix trader signs a price-bounded, reduce-only trim and a minimum improvement in account health without handing over their trading key. Lossle matches through Phoenix, reads the resulting margin through Hawkeye, and rolls back the match in the same Solana transaction if the trader's terms aren't met.
 
 ## Judge walkthrough
 
 1. [Watch the short local walkthrough](workbench.webm) for owner arm, independent keeper execution, and owner revoke.
 2. [Inspect or rerun the native evidence](README.md). On the clean book, both Lossle and the native IOC fill 40 SOL and gain $147.407 in cushion. On the thinner book, the ordinary IOC keeps 30 SOL with $110.55525 improvement, below the signed $128.981125 floor. Lossle reaches real Phoenix matching, then rolls back when Hawkeye's actual result misses the owner's floor. Relevant account hashes remain unchanged.
-3. [Integrate the public devnet sandbox](../INTEGRATION.md) without deploying a program. The synthetic venue is a public test vector for the same mandate logic and transaction semantics; it is not evidence of public Phoenix execution or users.
-4. [Read the active-market limits and independent AI tester verdict](ACTIVE_MARKET.md). The existing position check and live account limits still block public trading. No human adoption or live market performance is claimed.
+3. [See the active-market recovery case](ACTIVE_MARKET.md#native-local-replay). After eight unrelated fills, a fresh owner co-signature lets Lossle keep the same qualifying 39.84 SOL partial as the native control, without changing the original limits. The unattended mode still refuses after two unrelated fills; public Phoenix trading is not enabled.
+4. [Integrate the immutable public devnet sandbox](../INTEGRATION.md) or inspect its [finalized receipts](devnet.json). No program deployment or website is needed. The sandbox uses a synthetic venue; the real Phoenix execution evidence is local. No human adoption or public Phoenix performance is claimed.
 
 ## Published Main-Track Criteria
 

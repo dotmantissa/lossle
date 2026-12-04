@@ -94,14 +94,40 @@ pub fn process_instruction(program: &Key, accounts: &[AccountInfo], data: &[u8])
             policy.witness = exposure.witness;
             write_policy(rule, &policy)
         }
-        Instruction::Execute { expected_revision } => {
+        command @ (Instruction::Execute { expected_revision }
+        | Instruction::ExecuteApproved {
+            expected_revision, ..
+        }) => {
             let mut policy = read_policy(rule)?;
-            let venue = Venue::load(trader, tail)?;
+            let (venue_accounts, approved_sequence) = match command {
+                Instruction::ExecuteApproved {
+                    approved_trade_sequence,
+                    ..
+                } => {
+                    let (owner, rest) = tail
+                        .split_last()
+                        .ok_or(ProgramError::NotEnoughAccountKeys)?;
+                    if owner.key() != &policy.owner || !owner.is_signer() {
+                        return Err(Rejection::Authority.into());
+                    }
+                    (rest, Some(approved_trade_sequence))
+                }
+                _ => (tail, None),
+            };
+            let venue = Venue::load(trader, venue_accounts)?;
             if policy.trader != *trader.key() || policy.market != *venue.book.key() {
                 return Err(Rejection::Unsupported.into());
             }
             let slot = Clock::get()?.slot;
             let before_exposure = venue.exposure()?;
+            if let Some(sequence) = approved_sequence {
+                if sequence != before_exposure.witness.sol_trade_sequence
+                    || sequence < policy.witness.sol_trade_sequence
+                {
+                    return Err(Rejection::PositionChanged.into());
+                }
+                policy.witness.sol_trade_sequence = sequence;
+            }
             policy.verify_execution(
                 expected_revision,
                 slot,

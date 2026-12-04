@@ -47,3 +47,9 @@ The 403-byte fixture layout is `LOSSLAB1`, owner, nonce, depth, position lots, t
 ## Deployment Boundary
 
 The default native build, browser workbench, and keeper remain local. The checked public devnet and testnet lacked the pinned Phoenix Eternal and Hawkeye programs. The sandbox is the publicly callable integration target; the [native replay](evidence/README.md) separately supplies the real Phoenix/Hawkeye evidence. See the [active-market report](evidence/ACTIVE_MARKET.md) for the open production position-identity and account-scale blockers.
+
+## Owner-approved native execution
+
+On the local native program, a trader can approve a single keeper attempt after the unattended trade window has elapsed. Read the policy with `readMandate` and the current SOL trade sequence with `readMarketSequence` from [`shared/observe.ts`](shared/observe.ts). Preview `approvedExecutionInstruction(keeper, owner, venue, policy.revision, tradeSequence)` from [`shared/mandate.ts`](shared/mandate.ts), then have **both** parties sign the exact same transaction with the keeper as fee payer. If the sequence changes before execution, obtain a new quote and signature rather than retrying the old approval.
+
+Opcode `3` encodes the expected revision and approved SOL trade sequence as two little-endian `u64`s. It takes the normal execute accounts and appends the policy owner as a read-only signer. Only the trade-window checkpoint is refreshed for that attempt; the existing exposure checks, limits, expiry, position delegate and cumulative use still apply. A failed settlement rolls back all writes. This path is not part of the immutable synthetic devnet program or the unattended keeper.

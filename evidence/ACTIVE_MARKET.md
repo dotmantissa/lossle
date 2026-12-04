@@ -1,6 +1,6 @@
 # Active-market position check
 
-**Verdict: keep the current guard; do not deploy for public trading.** Native position generations distinguished the tested close/reopen and ignored unrelated fills. They are one-byte values, not a proven non-reusable identity across Phoenix's position mutation paths. The current shared-buffer check also excludes the measured mainnet snapshot. Nothing in the program, account layout, or keeper was relaxed.
+**Fresh owner approval restores a qualifying trade in the local replay.** Unattended mainnet trading remains out of scope. Native position generations are one-byte values, not a proven non-reusable identity across Phoenix's position mutation paths, and the shared-buffer check excludes the measured mainnet snapshot.
 
 ## Mainnet observation (read-only)
 
@@ -23,10 +23,12 @@ Run the [pinned LiteSVM replay](README.md#toolchain-and-artifacts) with `--nocap
 | --- | --- |
 | Owner reduces by 5 SOL | Position generation stays at `1`, and trader-wide position sequence stays at `2`. Lossle rejects on changed size; continuity is not permission to trade against new terms. |
 | Owner closes and reopens at the same 70 SOL and virtual quote basis | Trader-header sequence stays at `2`; the selected position generation changes from `1` to `4`. The trader-wide position sequence advances from `2` to `3` when flat and `4` at reopen. The stale mandate refuses. |
-| Eight unrelated SOL matches | The protected position, collateral, and native position counters stay unchanged; the current guard first refuses at match two. On the same book after eight matches, the native reduce-only control fills **39.84 SOL** and adds **$146.817372** in cushion, above the signed **$128.981125** minimum. |
+| Eight unrelated SOL matches | The protected position, collateral, and native position counters stay unchanged. Unattended Lossle first refuses at match two. After all eight, a fresh owner co-signature binds the current SOL sequence and Lossle matches the native control: **39.84 SOL** and **$146.817372** cushion improvement, above the signed **$128.981125** minimum. |
+
+The [owner-approved path](../INTEGRATION.md#owner-approved-native-execution) used **123,438 compute units** and **753 serialized bytes** in this fixture. A stale sequence, missing owner signature, and wrong signer were rejected without account changes. Approval did not authorize a same-size reopen. On the thin book, an approved attempt reached matching and still rolled back when the actual gain missed the signed floor. No limits, cumulative-use accounting, or permissions changed.
 
 These lifecycle cases used a Phoenix **cold** trader, whose canonical positions reside in its trader account. Treat the byte-sized generations as an additional check, not as an authorization to extend the market window. Before public use, obtain or establish an authoritative, non-reusable position generation across hot/cold transitions, side flips, liquidation and privileged mutations, and prove that the supported-exposure checks fit the live account scale and compute budget.
 
 ## Independent Agent Trial
 
-An independent AI trader proxy ran 20 paper scenarios against four strategies, including unrelated fills, manual trims, a flat/reopen, and weak depth. It independently reran the native test and confirmed the refusal after the second unrelated fill, the qualifying native control after the eighth, and the stale-mandate rejection on same-size reopen. It would not arm this build unattended and preferred a native owner-controlled IOC. It expected unrelated market traffic not to cancel a still-eligible rule and a full close to require fresh consent. It also wanted routine partial trims to remain eligible; that differs from Lossle's current signed-size policy. This is not a human trader trial or evidence of demand.
+An independent AI trader proxy tested the unattended path before two-signature approval was added. It confirmed the refusal after the second unrelated fill, the qualifying native control after the eighth, and the rejection on same-size reopen. It declined unattended use. It also wanted routine manual partial trims to remain eligible; Lossle still binds the signed exposure size. This is not a human trader trial or evidence of demand.

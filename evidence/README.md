@@ -35,8 +35,9 @@ LiteSVM receipts are not public-cluster receipts. Failed logs are not confirmed 
 | Native clean tie and adverse match rollback | `native.json`: equal kept fill, distinct adverse native match, failure after native CPI, unchanged hashes. |
 | Delegation and position | Separate payer, owner revoke, native rotation, actual same-size SOL close/reopen rejection, and mark-only updates. |
 | Tranches and bounds | Native shallow exact-minimum fill preserves the remaining tranche. Rust tests verify the cumulative caps, terminal deep state, expiry and exact health bands. |
-| Wire, compute and fees | The tested execute shape uses 648 bytes and 123,395 compute units; the landed local rollback still costs the keeper 5,000 lamports. |
+| Wire, compute and fees | The tested one-signer execute uses 648 bytes and 123,406 compute units; the landed local rollback still costs the keeper 5,000 lamports. |
 | Local RPC workbench | `workbench.webm`: inspected the exported snapshot, signed arm with the fixture owner, simulated and submitted from a separate keeper, confirmed the 40 SOL fill, then confirmed revoke. The rollback display uses the separate LiteSVM receipt. Browser automation is not trader feedback. |
+| Fresh owner approval | The native replay matches the native IOC after eight unrelated fills with a fresh co-signature. Refuses a stale sequence, wrong/missing signer, or same-size reopen, and still rolls back when the realized gain falls short. See [active-market evidence](ACTIVE_MARKET.md#native-local-replay). |
 | Not demonstrated | Production liveness and account scale, exhaustive venue mutation paths, independent trader trials, or a public deployment. |
 
 See [active-market verification](ACTIVE_MARKET.md) for the native position-generation check, unrelated-fill replay, and read-only mainnet scope check. The separate AI trader proxy is not a human trial.

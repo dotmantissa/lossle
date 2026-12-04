@@ -1,0 +1,7 @@
+# Lossle workbench
+
+The workbench is the local owner interface for a bounded SOL reduction on a supported Phoenix cross-margin account. The owner reviews the native authority change and signed mandate; a separate keeper invokes the rule. The public devnet sandbox is a separate integration test, not a live venue.
+
+The layout follows a pre-trade ticket: tabular quantities, green confirmations, amber trigger bands, and red refusals or revocations. The distinct health bands show the signed thresholds, not a market history.
+
+The first view shows the current status, the maintenance threshold, and the ticket. A separate review step shows the exact native values and delegate before a wallet prompt. The workbench and recorded replay remain distinct. Content order is stable on narrow screens, and text labels accompany color-coded states.

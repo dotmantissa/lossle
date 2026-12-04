@@ -385,4 +385,8 @@ pub enum Instruction {
     Disarm {
         expected_revision: u64,
     },
+    ExecuteApproved {
+        expected_revision: u64,
+        approved_trade_sequence: u64,
+    },
 }

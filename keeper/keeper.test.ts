@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CONFIG, POLICY_SIZE, base58, decodePolicy, encode, network, parseLimits, stageFor } from '../shared/mandate';
+import { CONFIG, HAWKEYE, LOG, LOSSLE, PHOENIX, POLICY_SIZE, approvedExecutionInstruction, base58, decodePolicy, encode, mandateInstruction, network, parseLimits, stageFor } from '../shared/mandate';
 
 const example = { expirySlot: '100', deepBps: '11500', triggerBps: '13000', shallowLots: '125', totalLots: '250', shallowLoss: '250', totalLoss: '500', floorTicks: '6540', minLots: '100', minGain: '1000' };
 
@@ -32,4 +32,14 @@ test('mandates cannot spend the reserve or send to public RPC', () => {
   assert.ok(network('http://127.0.0.1:8899'));
   assert.equal(base58(CONFIG.toBytes()), CONFIG.toBase58());
   assert.equal(base58(Uint8Array.of(0, 0, 1)), '112');
+});
+
+test('approved execution binds a snapshot and requires the owner plus keeper', () => {
+  const venue = { trader: HAWKEYE, assets: LOG, book: CONFIG, spline: PHOENIX, index: LOSSLE, active: LOG };
+  const execute = mandateInstruction(LOG, venue, 1, 2n);
+  const approved = approvedExecutionInstruction(LOG, CONFIG, venue, 2n, 10n);
+  assert.equal(approved.data.toString('hex'), '0302000000000000000a00000000000000');
+  assert.deepEqual(approved.keys.slice(0, -1), execute.keys);
+  assert.deepEqual(approved.keys.at(-1), { pubkey: CONFIG, isSigner: true, isWritable: false });
+  assert.throws(() => approvedExecutionInstruction(LOG, LOG, venue, 2n, 10n));
 });
