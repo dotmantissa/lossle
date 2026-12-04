@@ -116,6 +116,26 @@ fn partial_success_reserves_only_remaining_budget() {
 }
 
 #[test]
+fn shallow_fill_preserves_enough_position_for_a_deep_minimum() {
+    let shallow = margin(12_000, 10_000);
+    let deep = margin(11_000, 10_000);
+    let mut rule = Policy::arm(None, 0, TRADER, MARKET, exposure(225, 1), LIMITS, 1).unwrap();
+    assert_eq!(rule.order(shallow).unwrap().cap_lots, 124);
+    assert_eq!(
+        rule.settle(2, shallow, margin(11_800, 8_600), witness(100, 2)),
+        Err(Rejection::InvalidFill),
+    );
+    rule.settle(2, shallow, margin(11_800, 8_600), witness(101, 2))
+        .unwrap();
+    assert_eq!(rule.status, Status::Reserved);
+    assert_eq!(rule.order(deep).unwrap().cap_lots, 100);
+
+    let too_small = Policy::arm(None, 0, TRADER, MARKET, exposure(200, 1), LIMITS, 1).unwrap();
+    assert_eq!(too_small.order(shallow), Err(Rejection::TooSmall));
+    assert_eq!(too_small.order(deep).unwrap().cap_lots, 199);
+}
+
+#[test]
 fn failed_postcondition_leaves_policy_untouched() {
     let initial = arm();
     let before = margin(11000, 10000);

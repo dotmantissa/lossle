@@ -267,7 +267,7 @@ impl Policy {
         if !margin.compared(self.limits.trigger_bps)? {
             return Err(Rejection::AboveTrigger);
         }
-        let (stage, mut cap_lots, cap_loss) = if margin.compared(self.limits.deep_bps)? {
+        let (stage, cap_lots, cap_loss) = if margin.compared(self.limits.deep_bps)? {
             (
                 Stage::Deep,
                 remaining(self.limits.total_lots, self.used_lots)?,
@@ -283,7 +283,12 @@ impl Policy {
                 self.limits.shallow_loss,
             )
         };
-        cap_lots = cap_lots.min(self.witness.selected_lots.saturating_sub(1));
+        let position_cap = self.witness.selected_lots.saturating_sub(1);
+        let position_cap = match stage {
+            Stage::Shallow => position_cap.saturating_sub(self.limits.min_lots),
+            Stage::Deep => position_cap,
+        };
+        let cap_lots = cap_lots.min(position_cap);
         if cap_lots < self.limits.min_lots {
             return Err(Rejection::TooSmall);
         }
