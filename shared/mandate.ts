@@ -108,22 +108,27 @@ export function stageFor(policy: Policy, margin: Margin, slot: bigint) {
 }
 
 export function mandateInstruction(actor: PublicKey, venue: Venue, tag: 0 | 1 | 2, revision: bigint, detail?: Limits | PublicKey) {
+  if (tag === 2) {
+    if (!(detail instanceof PublicKey)) throw new Error('Missing previous position delegate');
+    return disarmInstruction(actor, venue.trader, revision, detail);
+  }
   const meta = (pubkey: PublicKey, isWritable = false, isSigner = false) => ({ pubkey, isWritable, isSigner });
   const keys = [meta(actor, true, true), meta(derivePolicy(venue.trader), true), meta(venue.trader, true)];
   if (tag === 0) keys.push(meta(SystemProgram.programId));
   keys.push(meta(PHOENIX), meta(LOG), meta(CONFIG, tag === 1));
-  if (tag === 2) {
-    if (!(detail instanceof PublicKey)) throw new Error('Missing previous position delegate');
-    keys.push(meta(detail));
-  } else {
-    const stop = (assetId: bigint) => {
-      const asset = Buffer.alloc(8);
-      asset.writeBigUInt64LE(assetId);
-      return PublicKey.findProgramAddressSync([Buffer.from('stoploss'), venue.trader.toBytes(), asset], PHOENIX)[0];
-    };
-    keys.push(meta(HAWKEYE), ...[venue.assets, venue.book, venue.spline].map((key) => meta(key, tag === 1)), meta(stop(2n)), meta(stop(0n)), meta(venue.index, tag === 1), meta(venue.active, tag === 1));
-  }
+  const stop = (assetId: bigint) => {
+    const asset = Buffer.alloc(8);
+    asset.writeBigUInt64LE(assetId);
+    return PublicKey.findProgramAddressSync([Buffer.from('stoploss'), venue.trader.toBytes(), asset], PHOENIX)[0];
+  };
+  keys.push(meta(HAWKEYE), ...[venue.assets, venue.book, venue.spline].map((key) => meta(key, tag === 1)), meta(stop(2n)), meta(stop(0n)), meta(venue.index, tag === 1), meta(venue.active, tag === 1));
   return new TransactionInstruction({ programId: LOSSLE, keys, data: encode(tag, revision, tag === 0 ? detail as Limits : undefined) });
+}
+
+export function disarmInstruction(owner: PublicKey, trader: PublicKey, revision: bigint, previousDelegate: PublicKey) {
+  const keys = [owner, derivePolicy(trader), trader, PHOENIX, LOG, CONFIG, previousDelegate]
+    .map((pubkey, index) => ({ pubkey, isWritable: index < 3, isSigner: index === 0 }));
+  return new TransactionInstruction({ programId: LOSSLE, keys, data: encode(2, revision) });
 }
 
 export function approvedExecutionInstruction(keeper: PublicKey, owner: PublicKey, venue: Venue, revision: bigint, approvedTradeSequence: bigint) {

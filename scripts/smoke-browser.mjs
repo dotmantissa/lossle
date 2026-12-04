@@ -11,6 +11,7 @@ const owner = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(await readFile(re
 assert.equal(owner.publicKey.toBase58(), config.owner);
 assert.equal(config.rpc, 'http://127.0.0.1:8899');
 const program = new PublicKey('6K5U3cntSSS6Sy8un494YswRg7AzuG1J747JUuwFoHss');
+const hawkeye = new PublicKey('RiSeVw3ZjNfsaXPRb4mgaqYaEEt41pNNJoDvVh7pgQj');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 const browser = await chromium.launch();
 const context = await browser.newContext({
@@ -59,6 +60,21 @@ try {
   await page.locator('#status').getByText('Consumed', { exact: true }).waitFor();
   assert.match(await page.locator('#receipt').innerText(), /4000 lots/);
   if (video) await page.waitForTimeout(1600);
+  await page.route(`${config.rpc}/`, async (route) => {
+    const request = route.request().postDataJSON();
+    if (request?.method === 'simulateTransaction') {
+      const transaction = VersionedTransaction.deserialize(Buffer.from(request.params[0], 'base64'));
+      if (transaction.message.staticAccountKeys.some((key) => key.equals(hawkeye))) {
+        await route.fulfill({ json: { jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'Hawkeye unavailable for revoke regression' } } });
+        return;
+      }
+    }
+    await route.continue();
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Inspect local account' }).click();
+  await page.getByText(/^Risk view unavailable\. Existing mandates can still be revoked/).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Review exact mandate' }).isDisabled(), true);
   await page.getByRole('button', { name: 'Revoke rule' }).click();
   await page.getByText(/^Revoke confirmed on local RPC:/).waitFor();
   assert.equal(await page.locator('#status').innerText(), 'Revoked');

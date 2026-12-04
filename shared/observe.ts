@@ -11,17 +11,17 @@ function nativeView(view: View) {
   });
 }
 
-export async function readMandate(connection: Connection, venue: Venue) {
-  const address = derivePolicy(venue.trader);
-  const { context, value: [rule, trader] } = await connection.getMultipleAccountsInfoAndContext([address, venue.trader], 'confirmed');
+export async function readMandate(connection: Connection, traderKey: PublicKey) {
+  const address = derivePolicy(traderKey);
+  const { context, value: [rule, trader] } = await connection.getMultipleAccountsInfoAndContext([address, traderKey], 'confirmed');
   if (!trader?.owner.equals(PHOENIX)) throw new Error('Canonical Phoenix trader unavailable');
   if (rule?.data.length && !rule.owner.equals(LOSSLE)) throw new Error('Policy address has the wrong owner');
   const policy = rule?.owner.equals(LOSSLE) ? decodePolicy(rule.data) : null;
-  if (policy && (!policy.trader.equals(venue.trader) || !policy.market.equals(venue.book))) throw new Error('Policy venue does not match configured trader and market');
+  if (policy && !policy.trader.equals(traderKey)) throw new Error('Policy does not match configured trader');
   const native = decodeTrader(trader.data);
   const owner = new PublicKey(native.authority);
   const delegate = new PublicKey(native.positionAuthority);
-  return { address, policy, owner, delegate, delegated: delegate.equals(address), slot: context.slot };
+  return { address, trader: traderKey, policy, owner, delegate, delegated: delegate.equals(address), slot: context.slot };
 }
 
 export async function readMarketSequence(connection: Connection, venue: Venue) {
@@ -31,8 +31,8 @@ export async function readMarketSequence(connection: Connection, venue: Venue) {
   return { tradeSequence: tradeSequenceNumber.sequenceNumber, slot: context.slot };
 }
 
-export async function observe(connection: Connection, venue: Venue, feePayer?: PublicKey) {
-  const current = await readMandate(connection, venue);
+export async function readRisk(connection: Connection, venue: Venue, current: Awaited<ReturnType<typeof readMandate>>, feePayer?: PublicKey) {
+  if (!current.trader.equals(venue.trader) || (current.policy && !current.policy.market.equals(venue.book))) throw new Error('Policy venue does not match configured trader and market');
   const base = { phoenixProgramAddress: PHOENIX.toBase58(), globalConfigurationAddress: CONFIG.toBase58(), globalTraderIndex: [venue.index.toBase58()], activeTraderBuffer: [venue.active.toBase58()], perpAssetMap: venue.assets.toBase58() };
   const marginIx = buildHawkeyeViewMarginIx({ ...base, traderAccount: venue.trader.toBase58() } as Parameters<typeof buildHawkeyeViewMarginIx>[0]);
   const bboIx = buildHawkeyeViewBboIx({ ...base, orderbook: venue.book.toBase58(), splineCollection: venue.spline.toBase58() } as Parameters<typeof buildHawkeyeViewBboIx>[0]);
@@ -46,9 +46,13 @@ export async function observe(connection: Connection, venue: Venue, feePayer?: P
   const [health, quote] = await Promise.all([read(marginIx), read(bboIx)]);
   if (health.decoded.kind !== 'view_margin' || quote.decoded.kind !== 'view_bbo') throw new Error('Unexpected Hawkeye response type');
   return {
-    ...current,
     healthSlot: health.slot, quoteSlot: quote.slot, markSlot: quote.decoded.markPriceLastUpdatedSlot,
     bid: quote.decoded.bestBidTicks, positions: health.decoded.positionCount,
     margin: { equity: health.decoded.effectiveCollateralQuoteLots, maintenance: health.decoded.maintenanceMarginQuoteLots, liquidatable: health.decoded.isLiquidatable },
   };
+}
+
+export async function observe(connection: Connection, venue: Venue, feePayer?: PublicKey) {
+  const current = await readMandate(connection, venue.trader);
+  return { ...current, ...await readRisk(connection, venue, current, feePayer) };
 }
