@@ -54,6 +54,8 @@ On the local native program, a trader can approve a single keeper attempt after 
 
 Opcode `3` encodes the expected revision and approved SOL trade sequence as two little-endian `u64`s. It takes the normal execute accounts and appends the policy owner as a read-only signer. Only the trade-window checkpoint is refreshed for that attempt; the existing exposure checks, limits, expiry, position delegate and cumulative use still apply. A failed settlement rolls back all writes. This path is not part of the immutable synthetic devnet program or the unattended keeper.
 
+Both native execute paths require the SOL and BTC mark slots from the Phoenix asset map to be no more than 32 slots behind the execution clock and not in the future. The program checks them before matching and again before settlement; a failure returns `6018`. Arm and revoke do not require this freshness check. The synthetic devnet sandbox is unchanged.
+
 Alternatively, sign and download the versioned approval file in the local workbench and give it to the separate keeper. The keeper verifies the exact message and owner signature, checks the current sequence, simulates, checks its fee allowance, signs and sends one transaction, and waits for confirmation:
 
 ```sh

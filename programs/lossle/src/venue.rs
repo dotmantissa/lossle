@@ -32,6 +32,7 @@ use solana_pubkey::Pubkey;
 use crate::policy::{Exposure, MATCH_LIMIT, Margin, Order, Rejection, Witness};
 
 const MAX_ACTIVE_ENTRIES: usize = 128;
+const MAX_MARK_AGE_SLOTS: u64 = 32;
 const PHOENIX: [u8; 32] = PROD_PHOENIX_PROGRAM_ID.to_bytes();
 
 pub struct Venue<'a> {
@@ -233,7 +234,27 @@ impl<'a> Venue<'a> {
         })
     }
 
-    pub fn margin(&self) -> Result<Margin, ProgramError> {
+    fn require_fresh_marks(&self, slot: u64) -> ProgramResult {
+        let data = self.assets.try_borrow_data()?;
+        let map = PerpAssetMap::try_from_account_bytes(&data).map_err(venue_error)?;
+        for symbol in ["SOL", "BTC"] {
+            let asset = map
+                .find_by_symbol(symbol)
+                .map_err(venue_error)?
+                .ok_or(Rejection::Unsupported)?;
+            let mark_slot = asset.metadata.oracle_price().mark_price.price.slot;
+            if slot
+                .checked_sub(mark_slot)
+                .is_none_or(|age| age > MAX_MARK_AGE_SLOTS)
+            {
+                return Err(Rejection::StaleMark.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn margin(&self, slot: u64) -> Result<Margin, ProgramError> {
+        self.require_fresh_marks(slot)?;
         let view = ViewMargin {
             hawkeye_program: self.hawkeye,
             phoenix_program: self.phoenix,

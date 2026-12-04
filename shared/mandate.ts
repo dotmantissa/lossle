@@ -173,7 +173,7 @@ export function base58(bytes: Uint8Array) {
 }
 
 export function errorLabel(error: unknown): string {
-  const labels = ['Revision changed', 'Incorrect authority', 'Rule inactive', 'Expired', 'Invalid limits', 'Unsupported account', 'Delegate changed', 'Position changed', 'Below maintenance', 'Above trigger', 'Stage already used', 'Position too small', 'Invalid fill', 'Health ratio did not improve', 'Cushion gain too small', 'Collateral debit exceeded cap', 'Arithmetic bounds', 'Venue data invalid'];
+  const labels = ['Revision changed', 'Incorrect authority', 'Rule inactive', 'Expired', 'Invalid limits', 'Unsupported account', 'Delegate changed', 'Position changed', 'Below maintenance', 'Above trigger', 'Stage already used', 'Position too small', 'Invalid fill', 'Health ratio did not improve', 'Cushion gain too small', 'Collateral debit exceeded cap', 'Arithmetic bounds', 'Venue data invalid', 'SOL or BTC mark is stale or future-dated'];
   if (error && typeof error === 'object' && 'InstructionError' in error && Array.isArray(error.InstructionError)) {
     const detail = error.InstructionError[1];
     if (detail && typeof detail.Custom === 'number' && labels[detail.Custom - 6000]) return labels[detail.Custom - 6000];

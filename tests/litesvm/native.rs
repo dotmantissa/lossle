@@ -16,6 +16,7 @@ use phoenix_rise_accounts::{
     global_trader_index::GlobalTraderIndex,
     orderbook::{NodePointer, Orderbook},
     pda::derive_stop_loss_address,
+    perp_asset_map::PerpAssetMap,
     trader::Trader,
 };
 use phoenix_rise_ix::{
@@ -32,8 +33,9 @@ use phoenix_rise_ix::{
 };
 use phoenix_rise_litesvm_test::sdk_localnet_seed_bytes;
 use phoenix_rise_litesvm_test::{
-    FixtureActor, SdkLocalnetContext, SdkLocalnetProgram, decode_fixture_instruction,
-    default_sdk_localnet_fixture, find_sdk_localnet_program_paths, parse_pubkey, parse_pubkeys,
+    FixtureActor, FixtureOraclePriceUpdate, SdkLocalnetContext, SdkLocalnetProgram,
+    decode_fixture_instruction, default_sdk_localnet_fixture, find_sdk_localnet_program_paths,
+    parse_pubkey, parse_pubkeys,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -593,6 +595,63 @@ fn native_tie_depth_drift_rollback_and_revoke() {
         clean_margin.effective_collateral_quote_lots
     );
     assert!(clean.compute_units_consumed <= u64::from(COMPUTE_CAP));
+
+    for (fresh_symbol, stale_symbol, price, approved) in [
+        ("SOL", "BTC", 149.50, false),
+        ("BTC", "SOL", f64::from(btc_trigger), true),
+    ] {
+        context.svm = armed.clone();
+        context.svm.warp_to_slot(100);
+        context.update_oracle_prices(&[FixtureOraclePriceUpdate::mark_and_spot_usd(
+            fresh_symbol,
+            price,
+        )]);
+        let assets = context
+            .svm
+            .get_account(&key(&context.fixture.addresses.perp_asset_map))
+            .unwrap();
+        let asset_map = PerpAssetMap::try_from_account_bytes(&assets.data).unwrap();
+        let mark_slot = |symbol| {
+            asset_map
+                .find_by_symbol(symbol)
+                .unwrap()
+                .unwrap()
+                .metadata
+                .oracle_price()
+                .mark_price
+                .price
+                .slot
+        };
+        assert_eq!(mark_slot(fresh_symbol), 100);
+        assert!(100 - mark_slot(stale_symbol) > 32);
+        let attempt = if approved {
+            budget(mandate(
+                &context,
+                &actor,
+                payer,
+                Mandate::ExecuteApproved {
+                    expected_revision: 1,
+                    approved_trade_sequence: book_trades(&context).0,
+                },
+            ))
+        } else {
+            execute.clone()
+        };
+        let before = snapshot(&context, &actor, &maker);
+        let refused = context
+            .try_send_instructions_with_metadata(attempt, keeper_seed)
+            .expect_err("a fresh mark for only one market is insufficient");
+        assert_eq!(
+            refused.err,
+            TransactionError::InstructionError(
+                1,
+                InstructionError::Custom(Rejection::StaleMark as u32)
+            ),
+            "{}",
+            refused.meta.logs.join("\n"),
+        );
+        assert_eq!(before, snapshot(&context, &actor, &maker));
+    }
 
     context.svm = armed.clone();
     context.send_instructions(

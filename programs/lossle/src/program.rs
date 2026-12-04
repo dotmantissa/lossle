@@ -135,7 +135,7 @@ pub fn process_instruction(program: &Key, accounts: &[AccountInfo], data: &[u8])
                 *rule.key(),
                 before_exposure,
             )?;
-            let before = venue.margin()?;
+            let before = venue.margin(slot)?;
             let order = policy.order(before)?;
             venue.reduce(rule, signer, order, policy.limits.expiry_slot - 1)?;
             msg!("lossle: native IOC returned");
@@ -143,7 +143,8 @@ pub fn process_instruction(program: &Key, accounts: &[AccountInfo], data: &[u8])
             if after_exposure.owner != policy.owner || after_exposure.delegate != *rule.key() {
                 return Err(Rejection::Delegate.into());
             }
-            let receipt = policy.settle(slot, before, venue.margin()?, after_exposure.witness)?;
+            let receipt =
+                policy.settle(slot, before, venue.margin(slot)?, after_exposure.witness)?;
             write_policy(rule, &policy)?;
             let encoded = borsh::to_vec(&receipt).map_err(|_| ProgramError::InvalidAccountData)?;
             cpi::set_return_data(&encoded);

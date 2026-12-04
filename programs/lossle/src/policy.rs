@@ -28,6 +28,7 @@ pub enum Rejection {
     Loss,
     Arithmetic,
     Venue,
+    StaleMark,
 }
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, Eq, PartialEq)]
